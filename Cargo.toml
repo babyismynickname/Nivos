@@ -1,0 +1,32 @@
+# Nivos 引擎。core：场景、寻路、障碍、读模型，不碰显卡和窗口，服务器也能用；这一层：画面、窗口、检查脚本
+[workspace]
+members = ["core"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+
+[workspace.dependencies]
+bytemuck = { version = "1", features = ["derive"] }
+
+[package]
+name = "nivos"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+nivos-core = { path = "core" }
+bytemuck.workspace = true
+sdl3-sys = { version = "=0.7.4", default-features = false } # 和 third_party/SDL3 里的版本一致
+
+[lints.rust]
+unsafe_code = "deny" # 只有 gpu.rs、window.rs、gpulog.rs 里放开
+
+[lints.clippy]
+chunks_exact_to_as_chunks = "allow"
+needless_range_loop = "allow"
+
+[profile.release]
+debug = "line-tables-only"
