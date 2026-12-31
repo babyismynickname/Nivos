@@ -1,4 +1,4 @@
-// 最后一步：缩到窗口大小（边缘变平滑）+ 远近虚化 + 泛光 + 光束 + 调色
+// 最后一步：缩到窗口大小（边缘变平滑）+ 远近虚化 + 泛光 + 光束 + 调色。WHY：给 why 用，par.w 是 9 时不调色
 #include "post.hlsli"
 TEX(2, glow)
 float4 main(float2 v : TEXCOORD0) : SV_Target {
@@ -23,11 +23,17 @@ float4 main(float2 v : TEXCOORD0) : SV_Target {
     for (int j = 0; j < 24; j++) g += smoothstep(26. + wide * 60., 60. + wide * 60., Z(v + s * j / 24. * .72));
     float ray = g / 24., ang = atan2(s.y * res.y / res.x, s.x);
     c += float3(1., .66, .30) * ray * (1. - smoothstep(0., .4, wide)) * (.16 + .10 * sin(ang * 23.) * sin(ang * 9. + 1.)) * (1. - smoothstep(.05, 1.25, length(s)));
+#ifdef WHY
+    if (par.w >= 10) {
+#endif
     c = c * float3(.995, 1.01, 1.0);
     c = lerp((float3)dot(c, float3(.3, .6, .1)), c, .98);
     c = c / (1. + max(c - .75, 0.) * .55);
     c = pow(max(c, 0.), 1.12);
     c *= 1. - .34 * smoothstep(.45, 1.05, length((v - .5) * float2(1.05, 1.1)));
+#ifdef WHY
+    }
+#endif
     c = lerp(1.055 * pow(max(c, 1e-6), 1. / 2.4) - .055, c * 12.92, step(c, .0031308)); // 转成屏幕颜色，只在这里转一次
     return float4(c, 1.);
 }

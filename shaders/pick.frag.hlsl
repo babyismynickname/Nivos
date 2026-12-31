@@ -1,6 +1,10 @@
+// PET：角色的描边。
 // 查画面上是什么：不算光，每一点记下是第几块网格、什么颜色、贴图上的哪里、场景里的哪里
 #include "common.hlsli"
 
+#ifdef PET
+struct PIn { float2 uv : TEXCOORD0; float3 vObj : TEXCOORD1; float3 vN : TEXCOORD2; float3 vW : TEXCOORD3; };
+#else
 struct PIn {
     float2 uv : TEXCOORD0;
     float3 nrm : TEXCOORD1;
@@ -10,8 +14,12 @@ struct PIn {
     nointerpolation float copy : TEXCOORD5;
     uint tri : SV_PrimitiveID;
 };
+#endif
 struct POut { float4 what : SV_Target0; float4 at : SV_Target1; float4 size : SV_Target2; };
 
+#ifdef PET
+POut main(PIn i) { POut o; o.what = float4(-2, 0, 0, 0); o.at = float4(i.vW, 1); o.size = 0; return o; }
+#else
 TEX(0, map)
 CB(Pick, 0, 3) {
     float4 color;
@@ -34,3 +42,4 @@ POut main(PIn i) {
     o.size.zw = float2(i.tri, i.copy);
     return o;
 }
+#endif

@@ -1,4 +1,4 @@
-// 环境遮蔽 + 远处的雾
+// 环境遮蔽 + 远处的雾。WHY：给 why 用，par.w 是 7 时只算遮蔽
 #include "post.hlsli"
 float4 main(float2 v : TEXCOORD0) : SV_Target {
     float d = Z(v), o = 0.;
@@ -9,6 +9,9 @@ float4 main(float2 v : TEXCOORD0) : SV_Target {
         o += smoothstep(.03, .16, k) * (1. - smoothstep(.45, 1.1, k));
     }
     float3 c = at(v).rgb * lerp(1., .80, smoothstep(.10, .55, o / 16.) * step(d, 60.));
+#ifdef WHY
+    if (par.w < 8) return float4(c, 1);
+#endif
     float q = max(d - 21. - wide * 28., 0.), f = 1. - exp(-q * .022 - q * q * .0016);
     f *= 1. - .35 * wide;
     f = lerp(f * step(d, 110.), 1.12 * step(110., d) + f * step(d, 110.), step(.02, wide) * smoothstep(0., .3, wide));

@@ -169,6 +169,28 @@ static std::string see(App &g, Renderer &r, double t, const std::string &dir, co
     return "";
 }
 
+// 每隔八米站一下，把走得到的地方的画面都收来。让替身去走，现在的画面不变
+static std::vector<View> everywhere(App &me, Renderer &r, double t) {
+    const auto twin = me.copy();
+    App &g = twin ? *twin : me;
+    std::vector<View> all;
+    const V3 home = g.at();
+    Rect in{1e9f, -1e9f, 1e9f, -1e9f};
+    for (auto &q : r.where().walk) in = {std::min(in.x0, q.x0), std::max(in.x1, q.x1), std::min(in.z0, q.z0), std::max(in.z1, q.z1)};
+    std::vector<V3> tried;
+    if (g.ground()) for (float z = in.z0 + 2; z < in.z1; z += 8) for (float x = in.x0 + 2; x < in.x1; x += 8) {
+        Near n = g.ground()->look(x, z, 0, home);
+        if (!n.any || std::hypot(n.spot.x - x, n.spot.z - z) > 4 || std::any_of(tried.begin(), tried.end(), [&](V3 q) { return std::hypot(q.x - n.spot.x, q.z - n.spot.z) < 4; })) continue;
+        tried.push_back(n.spot);
+        g.place(n.spot.x, n.spot.z);
+        g.step(t, 0, true);
+        all.push_back(g.view());
+    }
+    if (!twin) { g.place(home.x, home.z); g.step(t, 0, true); }
+    if (all.empty()) all.push_back(me.view());
+    return all;
+}
+
 // 自检：一行一条命令，# 开头是注释。有一条不对就返回 1，并打一行 FAIL。
 //   at x z                    把角色放到某处，不画
 //   go x z 秒 [x z]            走去这里，最多走这么多秒；卡进墙里算错；写了后面的 x z 就还要停在那里（差 0.05 以内）
@@ -189,6 +211,9 @@ static std::string see(App &g, Renderer &r, double t, const std::string &dir, co
 //   move 东 上 南 转 东西       挪开这么多米，再绕自己的中心转这么多度
 //   place 模型.glb x z 高 [转]  放一个模型进来，缩放到这么高（米），踩在地上
 //   undo                       hide、move、place 过的都还原
+//   sharp [几行]               走遍全场景，看得见的贴图哪些拉长了、太糊、太细，每种最多列几行（不写是 6）
+//   uses 编号 或 东西          这张贴图用在哪；写东西就反过来，它用了哪些贴图
+//   why 右 下 [右2 下2]        这一点（一块）的颜色是哪一步变的：贴图、光、影子、雾、调色
 //   tex 编号 [图 [横 竖]]      只写编号：把这张贴图存成 png；写了图：换上去试（只在这份脚本里有效），横竖各多铺几遍
 //   look [哪种光 颜色 [强弱]]   临时改光：sun、sky、ground、fill；什么都不写就列出现在的值
 //   sheet 名字 图1 图2 …       这次截的几张拼成一张，标上 1、2、3
@@ -340,6 +365,22 @@ static int runScript(const Args &args, App &g, Renderer &r) {
         } else if (c == "list") {
             if (!nums() || (n.size() && (n.size() != 4 || !good()))) why = WHERE;
             else why = r.list(g.view(), n.empty() ? Area{} : Area{n[0], n[1], n[2], n[3]});
+        } else if (c == "sharp") {
+            if (!count(0, 1) || (n.size() && n[0] < 1)) why = "sharp 后面只能写每种最多列几行";
+            else why = r.sharp(everywhere(g, r, t), n.empty() ? 6 : (size_t)n[0]);
+        } else if (c == "uses") {
+            Target what;
+            if (target(what)) {
+                const bool number = what.word.find_first_not_of("0123456789", what.word.size() > 1 && what.word[0] == '-') == std::string::npos;
+                if (number && what.ring) why = "贴图编号后面不能加圈";
+                else why = number ? r.uses((int)std::clamp(std::strtoll(what.word.c_str(), nullptr, 10), -1ll, 1ll << 30)) : r.uses(what);
+            }
+        } else if (c == "why") {
+            const bool read = nums();
+            if (read && n.size() == 2) n = {n[0], n[1], n[0], n[1]};
+            else if (!read || n.size() != 4 || !good()) n.clear();
+            if (n.empty() || std::min(n[0], n[1]) < 0 || std::max(n[2], n[3]) > 1) why = WHERE;
+            else why = r.why(g.view(), n[0], n[1], n[2], n[3]);
         } else if (c == "find" || c == "hide") {
             Target what;
             if (target(what)) why = c == "find" ? r.find(what) : r.hide(what);

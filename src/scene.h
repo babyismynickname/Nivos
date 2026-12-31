@@ -57,6 +57,7 @@ struct Scene {
     // 下面几个在 parts.cpp。算一次就留着，改了场景要调 changed()
     const std::vector<Part> &parts() const;
     const std::vector<Thing> &things() const;
+    V3 corner(const Part &p, Uint32 k) const; // indices 第 k 个那一角在场景里的位置；会转的没算转轴
     int partAt(int draw, int triangle, int copy) const;      // 是 parts() 里的第几件，没有来源就回 -1
     int thingOf(int part) const { things(); return owner_[part]; }
     // 按 t 找出是哪几件。partly：文字对得上、但只有一部分在圈里的有几件；why 不空就是没找到的原因
@@ -78,6 +79,7 @@ private:
 };
 
 std::string brief(std::string who); // 来源只留最里面三层，打字用
+std::string name(const std::string &who, V3 lo, V3 hi); // 写成能直接粘进 hide、move、see 的样子：来源 @ x z 米。Scene::choose 认得，只会选中这一样
 std::vector<Uint8> readFile(const std::string &path);
 [[noreturn]] void fail(const std::string &why);
 extern bool headless;        // 跑自检时为真：出错只打字，不弹窗

@@ -65,6 +65,10 @@ struct Renderer {
     std::string pickArea(const View &v, Area a);               // 这一块里都有哪些贴图，各占多少
     std::string saveTexture(int i, const std::string &path);   // 场景包里的第 i 张贴图存成 png
     std::string find(const Target &t) const;                   // 来源里有这几个字的东西都在哪
+    std::string sharp(const std::vector<View> &views, size_t most); // 这些画面上，哪些贴图拉长了、太糊、太细
+    std::string uses(int i) const;                             // 第 i 张贴图用在哪
+    std::string uses(const Target &t) const;                   // 反过来：这样东西用了哪些贴图
+    std::string why(const View &v, float u0, float v0, float u1, float v1); // 这一块的颜色是一步一步怎么来的；四个数里两个角一样就是一个点
     std::string swapTexture(int i, const std::string &path, float kx, float ky); // 换成别的图，kx、ky：横着竖着各多铺几遍
 
     // 看清场景里有什么、临时改场景，在 edit.cpp。改动只在这份脚本里有效
@@ -85,6 +89,8 @@ private:
     std::vector<Dot> ask(const View &v);
     size_t upload(SDL_GPUCommandBuffer *cmd, SDL_Surface *img, bool pixel, bool repeat, Tex &to); // 回占多少字节
 
+    template <class F> void texels(const Part &p, F each) const; // 这一件的贴图铺得多密，一个三角形叫一次 each(面积, 横着每米几个点, 竖着每米几个点)
+    std::vector<V4> stage(const View &v, int k, SDL_Rect r); // 画到第 k 步，读回这一块：每个点的红绿蓝（0 到 255，屏幕上的颜色）和太阳照到几成。k 是 0 就照常画，12 是照常画、读还没做后期的那张
     std::string around(const std::vector<int> &skip, V3 lo, V3 hi) const; // 这个框里还有哪些别的东西
     std::string kinds(const std::vector<int> &ids) const;
     Mat proj() const; // 镜头的投影矩阵
@@ -104,6 +110,8 @@ private:
     Mesh petMesh, quad, ring;
     float petSize = 1, petLow = 0;
     SDL_GPUGraphicsPipeline *scene[3][3] = {}, *glass[2] = {}, *shadow[2][3] = {}, *pet = nullptr, *petLine = nullptr, *what[3] = {};
+    int step = 0; // why 用：只算到第几步，0 是照常画
+    SDL_GPUGraphicsPipeline *sceneWhy[3][3] = {}, *compWhy = nullptr, *finWhy = nullptr, *whatLine = nullptr;
     SDL_GPUGraphicsPipeline *comp = nullptr, *bright = nullptr, *blur = nullptr, *finShot = nullptr, *finWin = nullptr;
     SDL_GPUSampler *sRepeat = nullptr, *sClamp = nullptr, *sPixel = nullptr, *sNearest = nullptr, *sLinear = nullptr, *sShadow = nullptr;
     SDL_GPUTexture *shadowMap = nullptr, *rt = nullptr, *depth = nullptr, *ao = nullptr, *half1 = nullptr, *half2 = nullptr;

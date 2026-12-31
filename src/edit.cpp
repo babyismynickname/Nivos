@@ -5,9 +5,8 @@
 #include <map>
 #include <set>
 
-// 写成能直接粘进 hide、move、see 的样子：来源 @ x z 米。Scene::choose 认得这种写法，只会选中这一样
 static float tidy(float v, float least = .005f) { return std::fabs(v) < least ? 0 : v; } // 打出来不要「-0.00」
-static std::string name(const std::string &who, V3 lo, V3 hi) {
+std::string name(const std::string &who, V3 lo, V3 hi) {
     char s[80];
     std::snprintf(s, sizeof s, " @ %.2f %.2f %.1f", tidy((lo.x + hi.x) / 2), tidy((lo.z + hi.z) / 2), std::ceil(std::hypot(hi.x - lo.x, hi.z - lo.z) * 5 + .2f) / 10);
     return brief(who) + s;
@@ -50,15 +49,9 @@ std::vector<V3> Renderer::spread(const std::vector<int> &want) const {
     std::vector<V3> all;
     for (int i : want) {
         const Part &p = scene_->parts()[i];
-        const Draw &d = scene_->draws[p.draw];
-        if (d.attach != STATIC) continue; // 会转的说不准现在在哪
-        const auto &m = scene_->instances[d.firstInstance + p.copy].row;
+        if (scene_->draws[p.draw].attach != STATIC) continue; // 会转的说不准现在在哪
         for (Uint32 k = p.from; k < p.to; k += 3) {
-            V3 q[3];
-            for (int c = 0; c < 3; c++) {
-                const float *o = scene_->verts[d.vertexOffset + scene_->indices[k + c]].pos;
-                q[c] = {m[0][0] * o[0] + m[0][1] * o[1] + m[0][2] * o[2] + m[0][3], m[1][0] * o[0] + m[1][1] * o[1] + m[1][2] * o[2] + m[1][3], m[2][0] * o[0] + m[2][1] * o[1] + m[2][2] * o[2] + m[2][3]};
-            }
+            const V3 q[3] = {scene_->corner(p, k), scene_->corner(p, k + 1), scene_->corner(p, k + 2)};
             const V3 e = q[1] - q[0], f = q[2] - q[0];
             const int n = std::max(1, (int)std::ceil(std::max({length(e), length(f), length(f - e)}) / .1f));
             for (int u = 0; u < n; u++) for (int s = 0; u + s < n; s++) all.push_back(q[0] + e * ((u + .33f) / n) + f * ((s + .33f) / n));
@@ -118,14 +111,11 @@ std::string Renderer::around(const std::vector<int> &skip, V3 lo, V3 hi) const {
     for (int i = 0; i < (int)all.size(); i++) {
         const Part &p = all[i];
         if (mine[i] || p.gone || p.hi.x < lo.x || p.lo.x > hi.x || p.hi.y < lo.y || p.lo.y > hi.y || p.hi.z < lo.z || p.lo.z > hi.z) continue;
-        const Draw &d = scene_->draws[p.draw];
-        if (d.attach != STATIC) continue;
-        const auto &m = scene_->instances[d.firstInstance + p.copy].row;
+        if (scene_->draws[p.draw].attach != STATIC) continue;
         for (Uint32 k = p.from; k < p.to; k += 3) {
             V3 q[3], a{1e9f, 1e9f, 1e9f}, b = a * -1;
             for (int c = 0; c < 3; c++) {
-                const float *o = scene_->verts[d.vertexOffset + scene_->indices[k + c]].pos;
-                q[c] = {m[0][0] * o[0] + m[0][1] * o[1] + m[0][2] * o[2] + m[0][3], m[1][0] * o[0] + m[1][1] * o[1] + m[1][2] * o[2] + m[1][3], m[2][0] * o[0] + m[2][1] * o[1] + m[2][2] * o[2] + m[2][3]};
+                q[c] = scene_->corner(p, k + c);
                 a = {std::min(a.x, q[c].x), std::min(a.y, q[c].y), std::min(a.z, q[c].z)}; b = {std::max(b.x, q[c].x), std::max(b.y, q[c].y), std::max(b.z, q[c].z)};
             }
             if (b.x < lo.x || a.x > hi.x || b.y < lo.y || a.y > hi.y || b.z < lo.z || a.z > hi.z) continue;

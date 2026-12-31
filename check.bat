@@ -23,5 +23,5 @@ if not defined EXE (echo CHECK FAILED: no program in build\bin & exit /b 1)
 rem Crash codes are negative, so "if errorlevel 1" would call a crash OK.
 "%EXE%" --script "%SCRIPT%" --out build\check %KEEP% > build\check\log.txt 2>&1 && (set "CODE=0" & echo OK) || (set "CODE=1" & echo CHECK FAILED)
 if not "%~2"=="" (findstr /v /b "load shot" build\check\log.txt & exit /b %CODE%)
-if "%CODE%"=="1" (findstr /v /b "load shot go click walkshot bench near scan keep diff pick list find see hide move place undo tex look sheet color" build\check\log.txt) else findstr /b "bench" build\check\log.txt
+if "%CODE%"=="1" (findstr /v /b "load shot go click walkshot bench near scan keep diff pick list find see hide move place undo sharp uses why tex look sheet color" build\check\log.txt) else findstr /b "bench" build\check\log.txt
 exit /b %CODE%

@@ -44,6 +44,13 @@ const std::vector<Part> &Scene::parts() const {
     return parts_;
 }
 
+V3 Scene::corner(const Part &p, Uint32 k) const {
+    const Draw &d = draws[p.draw];
+    const auto &m = instances[d.firstInstance + p.copy].row;
+    const float *o = verts[d.vertexOffset + indices[k]].pos;
+    return {m[0][0] * o[0] + m[0][1] * o[1] + m[0][2] * o[2] + m[0][3], m[1][0] * o[0] + m[1][1] * o[1] + m[1][2] * o[2] + m[1][3], m[2][0] * o[0] + m[2][1] * o[1] + m[2][2] * o[2] + m[2][3]};
+}
+
 int Scene::partAt(int draw, int triangle, int copy) const {
     const Origin *o = originOf(draw, triangle);
     if (!o || parts().empty()) return -1;

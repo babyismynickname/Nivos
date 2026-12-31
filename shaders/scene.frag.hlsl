@@ -1,5 +1,5 @@
 // 场景的像素着色器，二分阴影。
-// CUT：要扣掉像素的（树叶、网、城墙切面）；UNLIT：自己发光的
+// CUT：要扣掉像素的（树叶、网、城墙切面）；UNLIT：自己发光的；WHY：给 why 用，只算到第 misc.z 步
 #include "common.hlsli"
 
 struct PIn {
@@ -19,7 +19,7 @@ CB(Frame, 0, 3) {
     float4 sunDir, sunCol, fillDir, fillCol, skyCol, groundCol;
     float4 firePos[5]; // w 照多远
     float4 fireCol[5];
-    float4 misc; // x 画面高（格），y 切面高度
+    float4 misc; // x 画面高（格），y 切面高度，z 只算到第几步
 };
 CB(Mat, 1, 3) {
     float4 color;
@@ -41,17 +41,26 @@ float shadowAt(float3 c, float2 frag) {
 
 // 二分阴影：太阳照到、照不到只有两档，交界是一条干净的边
 float hard(float x, float at) { float w = max(fwidth(x), .002) * .75; return smoothstep(at - w, at + w, x); }
+#ifdef WHY
+static float sunny; // 太阳照到几成
+#define FROM(k) if (misc.z >= k)
+#else
+#define FROM(k)
+#endif
 float3 light(float3 n, PIn i, float2 frag) {
     float lit = hard(dot(n, sunDir.xyz), .12);
-    lit *= flags.x > .5 ? smoothstep(.35, .65, shadowAt(i.shadow, frag)) : 1;
+    FROM(5) lit *= flags.x > .5 ? smoothstep(.35, .65, shadowAt(i.shadow, frag)) : 1;
     // 亮面都给一样的光，只按朝上朝侧分一点点，免得屋顶和地面糊成一片
     float3 L = lerp(groundCol.rgb, skyCol.rgb, n.y > .4 ? .92 : n.y > -.3 ? .62 : .3) * 1.06 + fillCol.rgb * .22;
     L += lit * sunCol.rgb * (n.y > .4 ? .70 : .60);
-    for (int k = 0; k < 5; k++) { // 灯火是软的，只有太阳分两档
+    FROM(6) for (int k = 0; k < 5; k++) { // 灯火是软的，只有太阳分两档
         float3 v = firePos[k].xyz - i.wpos;
         float d = length(v), c = firePos[k].w;
         if (d < c) { float a = saturate(1 - pow(d / c, 4)); L += saturate(dot(n, v / d) * .8 + .2) * fireCol[k].rgb * a * a / max(pow(d, 1.6), .25); }
     }
+#ifdef WHY
+    sunny = lit;
+#endif
     return L / PI;
 }
 
@@ -61,12 +70,21 @@ float4 main(PIn i) : SV_Target {
 #if defined(CUT) || defined(UNLIT)
     if (c.a < emissive.w || (flags.w > .5 && i.wpos.y > misc.y)) discard;
 #endif
+#ifdef WHY // 1 贴图，2 乘上材质的颜色，3 乘上顶点的颜色
+    if (misc.z < 3) c.rgb = map.Sample(s_map, i.uv).rgb * (misc.z < 2 ? 1 : color.rgb);
+    if (misc.z < 4) return float4(c.rgb, 1);
+#endif
 #ifdef UNLIT
     return c;
 #else
     float2 frag = float2(i.pos.x, misc.x - i.pos.y);
     float3 n = normalize(i.nrm);
     if (flags.y < .5 && flags.z > .5 && !i.front) n = -n;
+#ifdef WHY // 4 光，不算影子，5 影子，6 灯火和自己发的光
+    c.rgb = light(n, i, frag) * c.rgb;
+    return float4(c.rgb + (misc.z < 6 ? 0 : emissive.rgb), sunny);
+#else
     return float4(light(n, i, frag) * c.rgb + emissive.rgb, color.a < 1 ? c.a : 1);
+#endif
 #endif
 }

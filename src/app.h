@@ -16,6 +16,7 @@ struct App {
     virtual V3 at() const = 0;                                // 角色现在在哪
     virtual bool inSolid() const = 0;                         // 角色是不是卡在障碍里
     virtual View view() const = 0;
+    virtual std::unique_ptr<App> copy() const { return nullptr; } // 抄一份自己，自检的 sharp 要拿去到处走；没有就用原来这个走，走完放回原处
     virtual const Nav *ground() const { return nullptr; }     // 走路用的寻路，自检的 near 要查它；没有就不用管
 };
 

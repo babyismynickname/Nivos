@@ -102,10 +102,11 @@ void Renderer::init(SDL_Window *win, Scene &s, const Pet &p, const std::vector<L
     sShadow = sampler(L, L, false, false, 0, true);
 
     const SDL_GPUCullMode CULL[3] = {SDL_GPU_CULLMODE_BACK, SDL_GPU_CULLMODE_FRONT, SDL_GPU_CULLMODE_NONE};
-    const char *FS[3] = {"scene.frag", "scene.frag.CUT", "scene.frag.UNLIT"};
+    const char *FS[3] = {"scene.frag", "scene.frag.CUT", "scene.frag.UNLIT"}, *FSWHY[3] = {"scene.frag.WHY", "scene.frag.CUT_WHY", "scene.frag.UNLIT_WHY"};
     const auto NOCOLOR = SDL_GPU_TEXTUREFORMAT_INVALID;
     for (int s = 0; s < 3; s++) {
         for (int k = 0; k < 3; k++) scene[k][s] = pipeline("scene.vert", FS[k], 2, 2, 2, CULL[s], SCENE, HDR);
+        if (headless) for (int k = 0; k < 3; k++) sceneWhy[k][s] = pipeline("scene.vert", FSWHY[k], 2, 2, 2, CULL[s], SCENE, HDR);
         if (headless) what[s] = pipeline("scene.vert.WHO", "pick.frag", 2, 1, 1, CULL[s], SCENE, SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT, false, 3);
         SDL_GPUCullMode back = CULL[s == 2 ? 2 : 1 - s]; // 影子图里画背面，少出斑纹
         shadow[0][s] = pipeline("scene.vert.SHADOW", "shadow.frag", 2, 0, 0, back, SCENE, NOCOLOR);
@@ -119,6 +120,11 @@ void Renderer::init(SDL_Window *win, Scene &s, const Pet &p, const std::vector<L
     bright = pipeline("post.vert", "bright.frag", 0, 2, 1, SDL_GPU_CULLMODE_NONE, NONE, HDR);
     blur = pipeline("post.vert", "blur.frag", 0, 2, 1, SDL_GPU_CULLMODE_NONE, NONE, HDR);
     finShot = pipeline("post.vert", "fin.frag", 0, 3, 1, SDL_GPU_CULLMODE_NONE, NONE, SHOT);
+    if (headless) {
+        whatLine = pipeline("pet.vert.LINE", "pick.frag.PET", 2, 0, 0, SDL_GPU_CULLMODE_FRONT, PET, SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT, false, 3);
+        compWhy = pipeline("post.vert", "comp.frag.WHY", 0, 2, 1, SDL_GPU_CULLMODE_NONE, NONE, HDR);
+        finWhy = pipeline("post.vert", "fin.frag.WHY", 0, 3, 1, SDL_GPU_CULLMODE_NONE, NONE, SHOT);
+    }
     if (win) finWin = pipeline("post.vert", "fin.frag", 0, 3, 1, SDL_GPU_CULLMODE_NONE, NONE, winFormat);
 
     shadowMap = target(SHADOW, SHADOW, DEPTH, true);
@@ -396,7 +402,7 @@ void Renderer::frame(const View &g, SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *o
             ff.firePos[i] = v4(f.pos, f.reach);
             ff.fireCol[i] = v4(hex(f.color) * (f.power * k));
         }
-        ff.misc = {(float)lowH, g.cut, 0, 0};
+        ff.misc = {(float)lowH, g.cut, (float)step, 0};
         SDL_PushGPUFragmentUniformData(cmd, 0, &ff, sizeof ff);
 
         SDL_GPUColorTargetInfo ct{};
@@ -435,9 +441,10 @@ void Renderer::frame(const View &g, SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *o
             const Draw &d = scene_->draws[i];
             const Material &m = scene_->materials[d.mat];
             if (!visible(d, fr)) continue;
+            if (step && (d.attach == DROPS || m.transparent)) continue; // 挡在前面的不算，要看的是后面那一面
             if (d.attach == DROPS) { drops = &d; continue; }
             if (m.transparent) { panes.push_back(&d); continue; }
-            auto *p = scene[!m.lit ? 2 : m.cut || m.emissive.w > 0 ? 1 : 0][m.side];
+            auto *p = (step ? sceneWhy : scene)[!m.lit ? 2 : m.cut || m.emissive.w > 0 ? 1 : 0][m.side];
             draw(d, p, model(d.attach));
         }
         // 角色
@@ -461,7 +468,7 @@ void Renderer::frame(const View &g, SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *o
         bindScene(dyn);
         cur = nullptr; dirty = true;
         if (drops && drops->indexCount) { Draw d = *drops; d.firstInstance = nBits; d.instanceCount = 90; draw(d, scene[2][0], I4); }
-        {
+        if (!step) {
             SDL_BindGPUGraphicsPipeline(rp, scene[2][2]);
             SDL_GPUTextureSamplerBinding b[2] = {{white.t, white.s}, {shadowMap, sShadow}};
             SDL_BindGPUFragmentSamplers(rp, 0, b, 2);
@@ -504,6 +511,14 @@ void Renderer::frame(const View &g, SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *o
             }
             put(-2, white, {1, 1, 1, 1}, 0, 1e9f, 0, {petM, {1, 1, 0, 0}});
             SDL_DrawGPUIndexedPrimitives(rp, petMesh.count, 1, petMesh.first, petMesh.offset, 0);
+            { // 描边也算角色
+                PetFrame pf{vp, view, proj, {(float)std::fmod(t, 3600.)}};
+                PetObj po{petM, {.007f / petSize}};
+                SDL_PushGPUVertexUniformData(cmd, 0, &pf, sizeof pf);
+                SDL_PushGPUVertexUniformData(cmd, 1, &po, sizeof po);
+                SDL_BindGPUGraphicsPipeline(rp, whatLine);
+                SDL_DrawGPUIndexedPrimitives(rp, petMesh.count, 1, petMesh.first, petMesh.offset, 0);
+            }
             SDL_EndGPURenderPass(rp);
         }
     }
@@ -511,9 +526,9 @@ void Renderer::frame(const View &g, SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *o
     // ── 后期 ──
     Post u{};
     u.size = {(float)lowW, (float)lowH, (float)w, (float)h};
-    u.par = {g.wide, g.focus, unit, 0};
+    u.par = {g.wide, g.focus, unit, (float)step};
     u.sun = {.30f, .97f};
-    post(cmd, comp, ao, rt, sNearest, nullptr, &u);
+    post(cmd, step ? compWhy : comp, ao, rt, sNearest, nullptr, &u);
     post(cmd, bright, half1, ao, sNearest, nullptr, &u);
     float hw = (float)halfW, hh = (float)halfH;
     for (float r : {1.2f, 3.4f}) {
@@ -523,7 +538,7 @@ void Renderer::frame(const View &g, SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *o
         b.par = {0, r / hh};
         post(cmd, blur, half1, half2, sLinear, nullptr, &b);
     }
-    post(cmd, toFile ? finShot : finWin, out, ao, sLinear, half1, &u);
+    post(cmd, step ? finWhy : toFile ? finShot : finWin, out, ao, sLinear, half1, &u);
 }
 
 void Renderer::shot(const View &g, const std::string &path, const std::string &raw) {
