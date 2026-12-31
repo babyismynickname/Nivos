@@ -31,8 +31,8 @@ struct Nav {
     std::vector<V3> route(float x, float z, float tx, float tz) const;
     // (x, z) 能不能走、周围 reach 米内有哪些障碍；from 是角色站的地方，用来判断走不走得到
     Near look(float x, float z, float reach, V3 from) const;
-    // 把整个场景查一遍；三张单子都从大到小
-    Scan scan(V3 from) const;
+    // 把整个场景查一遍；三张单子都从大到小。tall：角色多高，比它高的东西从头顶过，不算挡路
+    Scan scan(V3 from, float tall) const;
 
 private:
     const Scene *scene = nullptr;

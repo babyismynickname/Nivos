@@ -48,6 +48,7 @@ struct Renderer {
     SDL_GPUDevice *dev = nullptr;
     Stats stats;
     Look look;
+    float petTall() const { return petLook.height; }
 
     void init(SDL_Window *win, const Scene &scene, const Pet &pet, const std::vector<Light> &lights); // win 可以是空的：只截图
     void resize(int w, int h);

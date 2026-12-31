@@ -77,7 +77,8 @@ Near Nav::look(float x, float z, float reach, V3 from) const {
     std::stable_sort(n.blocks.begin(), n.blocks.end(), [](auto &a, auto &b) { return a.dist < b.dist; });
     return n;
 }
-Scan Nav::scan(V3 from) const {
+Scan Nav::scan(V3 from, float tall) const {
+    const float step = std::min(.35f, tall / 2); // 比这矮的迈得过去
     // 每一格上面有没有东西：body 是角色身子那么高的地方有，any 是只要高出地面就算。记的是 list 里第几个，0 是没有
     struct What { int draw, tri; };
     std::vector<What> list{{-1, -1}};
@@ -106,7 +107,7 @@ Scan Nav::scan(V3 from) const {
                     if (c < 0 || (any[c] && (soft || body[c]))) continue;
                     if (list.back().draw != di || list.back().tri != int(i / 3)) list.push_back({di, int(i / 3)});
                     any[c] = (int)list.size() - 1;
-                    if (!soft && at.y > .35f && at.y < 1) body[c] = any[c];
+                    if (!soft && at.y > step && at.y < tall) body[c] = any[c];
                 }
             }
         }

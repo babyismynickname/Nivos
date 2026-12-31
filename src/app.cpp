@@ -25,9 +25,9 @@ static void tellNear(const Nav &nav, V3 me, float x, float z, float reach) {
 }
 
 // file：上次留的单子。keep：把这次的留下来；file 不空、keep 是假的：只说和上次比多了哪些、少了几处。回空的是没问题
-static std::string tellScan(const Nav &nav, V3 me, size_t most, const std::string &file, bool keep) {
+static std::string tellScan(const Nav &nav, V3 me, float tall, size_t most, const std::string &file, bool keep) {
     static const char *what[] = {"看着挡路，其实能穿过去", "走不进去，可是什么都看不见", "能走，可是从角色这里过不去"};
-    Scan s = nav.scan(me);
+    Scan s = nav.scan(me, tall);
     const std::vector<Scan::Spot> *all[] = {&s.through, &s.bare, &s.cut};
     auto line = [](const Scan::Spot &p) { std::printf("scan   %.2f %.2f 一带 %.2f 平方米%s%s\n", p.at.x, p.at.z, p.size, p.from ? "：" : "", p.from ? p.from->who.c_str() : ""); };
     if (keep) {
@@ -150,7 +150,7 @@ static int runScript(const Args &args, App &g, Renderer &r) {
             if (!nums(n) || n.size() > (diff ? 0u : 1u) || (n.size() && n[0] < 1) || (diff && name != "diff")) why = "scan 后面只能写最多列几处，或者写 diff";
             else if (!g.ground()) why = "游戏没有交出寻路（App::ground），查不了";
             else if (diff && args.keep && !SDL_CreateDirectory((outDir + "/keep").c_str())) why = "建不了文件夹：" + outDir + "/keep";
-            else why = tellScan(*g.ground(), g.at(), n.empty() ? 12 : (size_t)n[0], diff ? outDir + "/keep/scan.txt" : "", diff && args.keep);
+            else why = tellScan(*g.ground(), g.at(), r.petTall(), n.empty() ? 12 : (size_t)n[0], diff ? outDir + "/keep/scan.txt" : "", diff && args.keep);
             if (!why.empty()) { bad++; std::printf("FAIL 第 %d 行：%s\n", row, why.c_str()); }
         } else if (c == "keep" || c == "diff") {
             std::vector<float> n;
