@@ -10,7 +10,7 @@ list(APPEND CMAKE_PREFIX_PATH ${NIVOS_DIR}/third_party/SDL3/cmake)
 find_package(SDL3 REQUIRED CONFIG GLOBAL)
 find_program(DXC dxc HINTS "$ENV{ProgramFiles\(x86\)}/Windows Kits/10/bin/10.0.26100.0/x64" "$ENV{WindowsSdkVerBinPath}/x64" REQUIRED)
 
-add_library(nivos STATIC src/scene.cpp src/parts.cpp src/nav.cpp src/render.cpp src/art.cpp src/texels.cpp src/why.cpp src/edit.cpp src/model.cpp src/pics.cpp src/app.cpp)
+add_library(nivos STATIC src/scene.cpp src/parts.cpp src/walls.cpp src/nav.cpp src/render.cpp src/art.cpp src/texels.cpp src/why.cpp src/edit.cpp src/model.cpp src/pics.cpp src/app.cpp)
 target_include_directories(nivos PUBLIC src PRIVATE third_party/cgltf)
 target_link_libraries(nivos PUBLIC SDL3::SDL3 PRIVATE windowscodecs ole32)
 target_compile_features(nivos PUBLIC cxx_std_20)

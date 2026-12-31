@@ -19,6 +19,11 @@ bool Nav::canWalk(float x, float z) const {
 void Nav::build(const Scene &s, std::vector<Circle> more) {
     scene = &s;
     circles = std::move(more);
+    map();
+}
+void Nav::map() const {
+    const Scene &s = *scene;
+    seen = s.walls;
     float x1 = -1e9f, z1 = -1e9f;
     gx = gz = 1e9f;
     for (auto &r : s.walk) { gx = std::min(gx, r.x0); gz = std::min(gz, r.z0); x1 = std::max(x1, r.x1); z1 = std::max(z1, r.z1); }
@@ -61,6 +66,7 @@ int Nav::stand(float px, float pz) const {
     return c < 0 || !area[c] ? nearest(px, pz, 0) : c;
 }
 Near Nav::look(float x, float z, float reach, V3 from) const {
+    fresh();
     Near n{};
     int c = cell(x, z), me = stand(from.x, from.z);
     n.any = me >= 0;
@@ -78,6 +84,7 @@ Near Nav::look(float x, float z, float reach, V3 from) const {
     return n;
 }
 Scan Nav::scan(V3 from, float tall) const {
+    fresh();
     const float step = std::min(.35f, tall / 2); // 比这矮的迈得过去
     // 每一格上面有没有东西：body 是角色身子那么高的地方有，any 是只要高出地面就算。记的是 list 里第几个，0 是没有
     struct What { int draw, tri; };
@@ -154,7 +161,7 @@ Scan Nav::scan(V3 from, float tall) const {
     std::erase_if(s.bare, [&](const Scan::Spot &p) {
         if (p.size > 3.5f * CELL * CELL) return false;
         auto empty = [&](Rect r) { for (float z = r.z0; z <= r.z1; z += CELL / 2) for (float x = r.x0; x <= r.x1; x += CELL / 2) { int c = cell(x, z); if (c >= 0 && any[c]) return false; } return true; };
-        for (auto &r : scene->solid) if (p.at.x > r.x0 && p.at.x < r.x1 && p.at.z > r.z0 && p.at.z < r.z1 && empty(r)) return false;
+        for (auto &r : scene->solid) if (std::min(r.x1 - r.x0, r.z1 - r.z0) > .11f /* 斜着挪的障碍切成的小条不单独算 */ && p.at.x > r.x0 && p.at.x < r.x1 && p.at.z > r.z0 && p.at.z < r.z1 && empty(r)) return false;
         for (auto &o : circles) if (std::hypot(p.at.x - o.x, p.at.z - o.z) < o.r && empty({o.x - o.r, o.x + o.r, o.z - o.r, o.z + o.r})) return false;
         return true;
     });
@@ -167,6 +174,7 @@ bool Nav::clear(V3 a, V3 b) const {
 }
 
 std::vector<V3> Nav::route(float x, float z, float tx, float tz) const {
+    fresh();
     int from = stand(x, z), to = cell(tx, tz);
     if (from < 0) return {};
     V3 end{tx, 0, tz};

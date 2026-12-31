@@ -58,6 +58,19 @@ struct Scene {
     const std::vector<Part> &parts() const;
     const std::vector<Thing> &things() const;
     V3 corner(const Part &p, Uint32 k) const; // indices 第 k 个那一角在场景里的位置；会转的没算转轴
+    // 在这一件的表面上每隔 gap 米点一下，落在 lo 到 hi 这个框里的叫一次 each(V3)
+    template <class F> void touch(const Part &p, V3 lo, V3 hi, float gap, F each) const {
+        if (p.gone || p.hi.x < lo.x || p.lo.x > hi.x || p.hi.y < lo.y || p.lo.y > hi.y || p.hi.z < lo.z || p.lo.z > hi.z) return;
+        for (Uint32 k = p.from; k < p.to; k += 3) {
+            const V3 a = corner(p, k), b = corner(p, k + 1), c = corner(p, k + 2), e = b - a, f = c - a;
+            if (std::max({a.x, b.x, c.x}) < lo.x || std::min({a.x, b.x, c.x}) > hi.x || std::max({a.y, b.y, c.y}) < lo.y || std::min({a.y, b.y, c.y}) > hi.y || std::max({a.z, b.z, c.z}) < lo.z || std::min({a.z, b.z, c.z}) > hi.z) continue;
+            const int n = std::max(1, (int)std::ceil(std::max({length(e), length(f), length(f - e)}) / gap));
+            for (int u = 0; u <= n; u++) for (int v = 0; u + v <= n; v++) {
+                const V3 t = a + e * (u / (float)n) + f * (v / (float)n);
+                if (t.x > lo.x && t.x < hi.x && t.y > lo.y && t.y < hi.y && t.z > lo.z && t.z < hi.z) each(t);
+            }
+        }
+    }
     int partAt(int draw, int triangle, int copy) const;      // 是 parts() 里的第几件，没有来源就回 -1
     int thingOf(int part) const { things(); return owner_[part]; }
     // 按 t 找出是哪几件。partly：文字对得上、但只有一部分在圈里的有几件；why 不空就是没找到的原因
@@ -69,15 +82,33 @@ struct Scene {
     // 从 from 朝 dir 看过去，第一个碰到的地面、墙或屋顶。材质标了「可切」的墙，高过 cut 的部分已经切掉，不算
     bool hit(V3 from, V3 dir, float cut, V3 &at) const;
 
+    // 障碍跟着东西变，在 walls.cpp。改了 solid 都要让 walls 加一，Nav 看它要不要重算
+    int walls = 0;
+    void keepWalls();   // 第一次改之前调：记下每个框里原来装着谁
+    void forgetPoses(); // 全部还原以后调
+    void pose(int part, V3 mid, V3 by, float degrees); // 记下这一件绕 mid 转了、又挪了多少
+    // 照每件东西现在的样子重算障碍。low、high：离地多高的才挡得住角色。now：刚动的几件，回它们原来的框有几块跟着走了、几块留着，现在挡不挡路
+    struct Rewall { int took = 0, left = 0; bool blocks = false; };
+    Rewall rewall(const std::vector<int> &now, float low, float high);
+    // 这几件在 low 到 high 这么高的地方占了哪些地，切成方块；围起来的里面也算。in 不空就只看这个框里的
+    std::vector<Rect> footprint(const std::vector<int> &ids, float low, float high, const Rect *in) const;
+
 private:
     void loadOrigins(const std::string &path);
     mutable std::vector<Part> parts_;
     mutable std::vector<int> first_, owner_; // 每块网格的第一件在哪；每件属于哪样东西
     mutable std::vector<Thing> things_;
     struct Row { std::string name, who; float x, z, r; std::vector<std::tuple<int, Uint32, int>> parts; };
+    struct Wall { Rect r; std::vector<std::pair<int, std::vector<int>>> in; }; // 原来的一个框，里面有哪几件、各占哪些格子
+    struct Pose { V3 to; float degrees = 0; };                                 // 从原来的样子绕原点转、再挪 to
+    std::vector<Wall> walls_;
+    std::map<int, Pose> poses_; // 第几件 → 挪成什么样
+    int known_ = 0;             // 原来有几件，后面的是放进来的
+    bool kept_ = false;
     std::vector<Row> said_; // 改之前的每样东西：打出来是什么样、是哪几件（写法和 hidden 一样）
 };
 
+std::vector<Rect> turnRect(Rect r, V3 mid, V3 to, float degrees); // 绕 mid 转，再把 mid 挪到 to；斜着的切成小方块
 std::string brief(std::string who); // 来源只留最里面三层，打字用
 std::string name(const std::string &who, V3 lo, V3 hi); // 写成能直接粘进 hide、move、see 的样子：来源 @ x z 米。Scene::choose 认得，只会选中这一样
 std::vector<Uint8> readFile(const std::string &path);

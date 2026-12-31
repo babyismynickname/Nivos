@@ -24,6 +24,7 @@ struct Scan {
 struct Nav {
     // more：场景包的矩形之外，另外算作障碍的圆
     void build(const Scene &scene, std::vector<Circle> more = {});
+    void fresh() const { if (scene && seen != scene->walls) map(); } // 障碍变过就重算格子。下面几个用格子的会自己调
     bool inSolid(float x, float z, float margin = 0) const;
     bool canWalk(float x, float z) const;
     // 从 (x, z) 到 (tx, tz) 要经过的拐点，最后一个是终点；走不到就去离它最近、走得到的地方。
@@ -34,13 +35,15 @@ struct Nav {
     // 把整个场景查一遍；三张单子都从大到小。tall：角色多高，比它高的东西从头顶过，不算挡路
     Scan scan(V3 from, float tall) const;
 
+    std::vector<Circle> circles; // 游戏另外加的圆障碍
+
 private:
     const Scene *scene = nullptr;
-    std::vector<Circle> circles;
-    // 格子：0 走不了，其他是第几片连通的地方
-    int gw = 0, gh = 0;
-    float gx = 0, gz = 0;
-    std::vector<int> area;
+    // 格子：0 走不了，其他是第几片连通的地方。脚本里挪了东西，障碍会变，下次要用时再重算
+    mutable int gw = 0, gh = 0, seen = 0;
+    mutable float gx = 0, gz = 0;
+    mutable std::vector<int> area;
+    void map() const;
     int cell(float px, float pz) const;
     V3 middle(int c) const;
     bool clear(V3 a, V3 b) const;                  // 两点之间能不能直走

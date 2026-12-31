@@ -111,21 +111,7 @@ std::string Renderer::around(const std::vector<int> &skip, V3 lo, V3 hi) const {
     for (int i = 0; i < (int)all.size(); i++) {
         const Part &p = all[i];
         if (mine[i] || p.gone || p.hi.x < lo.x || p.lo.x > hi.x || p.hi.y < lo.y || p.lo.y > hi.y || p.hi.z < lo.z || p.lo.z > hi.z) continue;
-        if (scene_->draws[p.draw].attach != STATIC) continue;
-        for (Uint32 k = p.from; k < p.to; k += 3) {
-            V3 q[3], a{1e9f, 1e9f, 1e9f}, b = a * -1;
-            for (int c = 0; c < 3; c++) {
-                q[c] = scene_->corner(p, k + c);
-                a = {std::min(a.x, q[c].x), std::min(a.y, q[c].y), std::min(a.z, q[c].z)}; b = {std::max(b.x, q[c].x), std::max(b.y, q[c].y), std::max(b.z, q[c].z)};
-            }
-            if (b.x < lo.x || a.x > hi.x || b.y < lo.y || a.y > hi.y || b.z < lo.z || a.z > hi.z) continue;
-            const V3 e = q[1] - q[0], f = q[2] - q[0];
-            const int n = std::max(1, (int)std::ceil(std::max({length(e), length(f), length(f - e)}) / .04f));
-            for (int u = 0; u <= n; u++) for (int s = 0; u + s <= n; s++) {
-                const V3 t = q[0] + e * (u / (float)n) + f * (s / (float)n);
-                if (t.x > lo.x && t.x < hi.x && t.y > lo.y && t.y < hi.y && t.z > lo.z && t.z < hi.z) count[scene_->thingOf(i)]++;
-            }
-        }
+        if (scene_->draws[p.draw].attach == STATIC) scene_->touch(p, lo, hi, .04f, [&](V3) { count[scene_->thingOf(i)]++; });
     }
     std::vector<std::pair<int, int>> list;
     for (auto [t, n] : count) list.push_back({n, t});
@@ -137,7 +123,8 @@ std::string Renderer::around(const std::vector<int> &skip, V3 lo, V3 hi) const {
 }
 
 void Renderer::remember() {
-    if (!before) before.reset(new Before{scene_->indices, scene_->instances, scene_->draws, scene_->verts.size(), scene_->origins.size(), scene_->textures.size(), scene_->materials.size()});
+    if (!before) before.reset(new Before{scene_->indices, scene_->instances, scene_->draws, scene_->verts.size(), scene_->origins.size(), scene_->textures.size(), scene_->materials.size(), scene_->solid});
+    scene_->keepWalls();
     stale = true;
 }
 std::string Renderer::undo() {
@@ -153,21 +140,26 @@ std::string Renderer::undo() {
     tex.resize(before->textures);
     scene_->textures.resize(before->textures);
     scene_->materials.resize(before->materials);
+    scene_->solid = before->solid;
+    scene_->forgetPoses();
     before.reset();
     stale = true;
     std::printf("undo 都还原了\n");
     return "";
 }
 
-// 没跟着动的东西：挨在一起的、挡路的框。范围太大（一口气改了到处都是的）就不说挨着谁了
-static void tellLeft(const char *cmd, const Scene &s, const std::vector<Part> &was, V3 lo, V3 hi, const std::string &beside) {
+// 角色身子那么高：比 step 矮的迈得过去，比 tall 高的从头顶过
+float Renderer::step_() const { return std::min(.35f, petLook.height / 2); }
+
+// 重算障碍，再说一声怎么样了、旁边还有什么没跟着动
+void Renderer::follow(const char *cmd, const std::vector<int> &ids, const std::string &beside, bool blocked) {
+    const auto told = scene_->rewall(ids, step_(), petLook.height);
+    const bool gone = cmd[0] == 'h';
     if (!beside.empty()) std::printf("%s   挨着、没动的：%s\n", cmd, beside.c_str());
-    std::vector<const Rect *> walls;
-    for (auto &r : s.solid) for (auto &p : was) if (r.x0 < p.hi.x && r.x1 > p.lo.x && r.z0 < p.hi.z && r.z1 > p.lo.z && p.hi.x - p.lo.x < 20 && p.hi.z - p.lo.z < 20) { walls.push_back(&r); break; }
-    if (walls.empty()) return;
-    std::printf("%s   走路还照原来的算，%d 个障碍没动：", cmd, (int)walls.size());
-    for (size_t i = 0; i < walls.size() && i < 3; i++) std::printf("%sx %.2f 到 %.2f z %.2f 到 %.2f", i ? "；" : "", walls[i]->x0, walls[i]->x1, walls[i]->z0, walls[i]->z1);
-    std::printf(walls.size() > 3 ? "…\n" : "\n");
+    if (gone) std::printf(told.took ? "hide   障碍去掉 %d 块" : told.left ? "hide   障碍没动" : blocked ? "hide   不挡路了" : "hide   它本来就不挡路", told.took);
+    else std::printf("move   %s", told.blocks ? "障碍跟着动了，在新地方挡路" : "现在不挡路");
+    if (told.left) std::printf("；原来那里有 %d 块障碍主要是别的东西的，留着，那里还走不进去", told.left);
+    std::printf("\n");
 }
 
 // 选中的不止一样东西就说一声，免得以为只动了一样
@@ -186,9 +178,12 @@ std::string Renderer::hide(const Target &t) {
     box(scene_->parts(), ids, lo, hi);
     const bool near_ = std::max(hi.x - lo.x, hi.z - lo.z) < 12;
     const std::string beside = near_ ? around(ids, lo + V3{0, .1f, 0}, hi) : "";
-    remember();
-    std::vector<Part> was;
     const std::string many = kinds(ids);
+    std::vector<int> hard = ids;
+    std::erase_if(hard, [&](int i) { auto &d = scene_->draws[scene_->parts()[i].draw]; return d.attach != STATIC || (d.flags & CARDS); });
+    const bool blocked = !scene_->footprint(hard, step_(), petLook.height, nullptr).empty();
+    remember();
+    std::vector<int> done;
     int stay = 0;
     for (int i : ids) {
         const Part &p = scene_->parts()[i];
@@ -198,16 +193,17 @@ std::string Renderer::hide(const Target &t) {
         else if (d.instanceCount == 1 && !d.firstInstance) std::fill(scene_->indices.begin() + p.from, scene_->indices.begin() + p.to, scene_->indices[p.from]);
         else if (whole) for (auto &row : scene_->instances[d.firstInstance + p.copy].row) for (float &k : row) k = 0;
         else { stay++; continue; }
-        was.push_back(p);
+        done.push_back(i);
         scene_->hidden[{p.draw, p.from, p.copy}] = {p.lo, p.hi};
     }
     scene_->changed();
-    if (was.empty()) return "这些和别的连在一起，藏不了";
-    std::printf("hide %s 藏掉 %d 件%s，x %.2f 到 %.2f，z %.2f 到 %.2f", t.word.c_str(), (int)was.size(), many.c_str(), tidy(lo.x), tidy(hi.x), tidy(lo.z), tidy(hi.z));
+    if (done.empty()) return "这些和别的连在一起，藏不了";
+    edited = {lo.x, hi.x, lo.z, hi.z};
+    std::printf("hide %s 藏掉 %d 件%s，x %.2f 到 %.2f，z %.2f 到 %.2f", t.word.c_str(), (int)done.size(), many.c_str(), tidy(lo.x), tidy(hi.x), tidy(lo.z), tidy(hi.z));
     if (partly) std::printf("；%d 件只有一部分在圈里，没动", partly);
     if (stay) std::printf("；%d 件藏不了", stay);
     std::printf("\n");
-    tellLeft("hide", *scene_, was, lo, hi, beside);
+    follow("hide", done, beside, blocked);
     return "";
 }
 
@@ -226,11 +222,9 @@ std::string Renderer::move(const Target &t, V3 by, float degrees) {
     const V3 mid{(lo.x + hi.x) / 2, 0, (lo.z + hi.z) / 2}, to = mid + by;
     const float C = std::cos(degrees * PI / 180), S = std::sin(degrees * PI / 180);
     const std::string many = kinds(ids);
-    std::vector<Part> was;
     for (int i : ids) {
         const Part p = scene_->parts()[i];
         Draw &d = scene_->draws[p.draw];
-        was.push_back(p);
         if (d.instanceCount == 1 && !d.firstInstance) { // 顶点抄一份再改，原来的不动，好还原
             std::map<Uint32, Uint32> moved;
             for (Uint32 k = p.from; k < p.to; k++) {
@@ -269,7 +263,9 @@ std::string Renderer::move(const Target &t, V3 by, float degrees) {
     if (partly) std::printf("；%d 件只有一部分在圈里，没动", partly);
     if (stay) std::printf("；%d 件会转、会动的没动", stay);
     std::printf("\n");
-    tellLeft("move", *scene_, was, lo, hi, beside);
+    edited = {lo.x, hi.x, lo.z, hi.z};
+    for (int i : ids) scene_->pose(i, mid, by, degrees);
+    follow("move", ids, beside, true);
     return "";
 }
 
@@ -316,7 +312,8 @@ std::string Renderer::place(const std::string &path, float x, float z, float tal
     for (int i = 0; i < (int)scene_->parts().size(); i++) if (scene_->parts()[i].draw >= int(scene_->draws.size() - m.pieces.size())) mine.push_back(i);
     std::printf("%s 长宽高 %.2f x %.2f x %.2f 米，底在 y %.2f，%d 个三角形", who.c_str(), hi.x - lo.x, hi.z - lo.z, hi.y - lo.y, tidy(lo.y), int(m.indices.size() / 3));
     for (size_t i = 0; i < m.images.size(); i++) std::printf("，贴图 %d（%dx%d）", firstTex + (int)i, m.images[i].w, m.images[i].h);
-    std::printf("%s；角色走得过去，不算障碍\n", m.note.c_str());
+    scene_->rewall({}, step_(), petLook.height);
+    std::printf("%s；%s\n", m.note.c_str(), scene_->footprint(mine, step_(), petLook.height, nullptr).empty() ? "不挡路，太矮或者悬在头顶上" : "挡路");
     if (auto hits = around(mine, lo + V3{.02f, .1f, .02f}, hi - V3{.02f, 0, .02f}); !hits.empty()) std::printf("place   碰到了：%s\n", hits.c_str());
     return "";
 }

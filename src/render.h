@@ -76,6 +76,7 @@ struct Renderer {
     std::string hide(const Target &t);
     std::string move(const Target &t, V3 by, float degrees);   // 挪开这么多米，绕着自己的中心转
     std::string place(const std::string &path, float x, float z, float tall, float degrees); // 放一个 glb 模型，缩放到 tall 米高
+    Rect edited{}; // 上一次 hide、move 动的东西原来占的地方
     std::string undo();                                        // 上面三样改的全部还原
     // 这个镜头下 want 里的几件看得见多少
     struct Seen { int dots = 0; Area box{1, 1, 0, 0}; float hidden = 0; std::string who; }; // 几个点；框在哪；画面里的那部分被挡住几成，主要是谁挡的
@@ -93,9 +94,11 @@ private:
     std::vector<V4> stage(const View &v, int k, SDL_Rect r); // 画到第 k 步，读回这一块：每个点的红绿蓝（0 到 255，屏幕上的颜色）和太阳照到几成。k 是 0 就照常画，12 是照常画、读还没做后期的那张
     std::string around(const std::vector<int> &skip, V3 lo, V3 hi) const; // 这个框里还有哪些别的东西
     std::string kinds(const std::vector<int> &ids) const;
+    float step_() const;
+    void follow(const char *cmd, const std::vector<int> &ids, const std::string &beside, bool blocked);
     Mat proj() const; // 镜头的投影矩阵
     void remember(); // 第一次改之前留一份，给 undo 用
-    struct Before { std::vector<Uint32> indices; std::vector<Instance> instances; std::vector<Draw> draws; size_t verts, origins, textures, materials; };
+    struct Before { std::vector<Uint32> indices; std::vector<Instance> instances; std::vector<Draw> draws; size_t verts, origins, textures, materials; std::vector<Rect> solid; };
     std::unique_ptr<Before> before;
     bool stale = false; // 场景改过，下次画之前要重传
 

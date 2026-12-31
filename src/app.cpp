@@ -169,6 +169,12 @@ static std::string see(App &g, Renderer &r, double t, const std::string &dir, co
     return "";
 }
 
+// 藏掉、挪开的东西那里，有没有游戏自己加的圆障碍：那是写在代码里的，不会跟着动
+static void tellRound(const std::string &c, const App &g, Rect r) {
+    if (!g.ground()) return;
+    for (auto &o : g.ground()->circles) if (o.x > r.x0 && o.x < r.x1 && o.z > r.z0 && o.z < r.z1) std::printf("%s   游戏另外加的圆障碍没动：中心 %.2f %.2f 半径 %.2f\n", c.c_str(), o.x, o.z, o.r);
+}
+
 // 每隔八米站一下，把走得到的地方的画面都收来。让替身去走，现在的画面不变
 static std::vector<View> everywhere(App &me, Renderer &r, double t) {
     const auto twin = me.copy();
@@ -285,6 +291,7 @@ static int runScript(const Args &args, App &g, Renderer &r) {
             if (!count(3, 5) || n.size() == 4) why = c + (c == "go" ? " 后面写 x z 秒，再加应该停在哪的 x z 也行" : " 后面写右 下 秒，再加应该停在哪的 x z 也行");
             else {
                 const float a = n[0], b = n[1];
+                if (g.ground()) g.ground()->fresh(); // 先算好格子，下面量的只是找路
                 Uint64 begin = SDL_GetTicksNS();
                 if (c == "go") g.goTo(a, b); else g.click(a, b, r.w / (float)r.h);
                 double think = (SDL_GetTicksNS() - begin) / 1e6, u = t;
@@ -384,6 +391,7 @@ static int runScript(const Args &args, App &g, Renderer &r) {
         } else if (c == "find" || c == "hide") {
             Target what;
             if (target(what)) why = c == "find" ? r.find(what) : r.hide(what);
+            if (c == "hide" && why.empty()) tellRound(c, g, r.edited);
         } else if (c == "see") {
             Target what;
             s >> name;
@@ -392,7 +400,7 @@ static int runScript(const Args &args, App &g, Renderer &r) {
             Target what;
             float by[4];
             for (float &v : by) { std::string w; s >> w; char *end; v = std::strtof(w.c_str(), &end); if (w.empty() || *end || !std::isfinite(v)) why = "move 后面先写四个数：往东、往上、往南几米，转几度；再写是哪样东西"; }
-            if (why.empty() && target(what)) why = r.move(what, {by[0], by[1], by[2]}, by[3]);
+            if (why.empty() && target(what)) { why = r.move(what, {by[0], by[1], by[2]}, by[3]); if (why.empty()) tellRound(c, g, r.edited); }
         } else if (c == "place") {
             s >> file;
             if (!count(3, 4) || n[2] <= 0) why = "place 后面写模型文件、x z、高几米，再加转几度也行";
