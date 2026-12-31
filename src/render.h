@@ -62,11 +62,12 @@ struct Renderer {
     std::string pick(const View &v, float right, float down);  // 画面上这一点是什么
     std::string pickArea(const View &v, Area a);               // 这一块里都有哪些贴图，各占多少
     std::string saveTexture(int i, const std::string &path);   // 场景包里的第 i 张贴图存成 png
+    std::string find(const std::string &word) const;           // 来源里有这几个字的东西都在哪
     std::string swapTexture(int i, const std::string &path, float kx, float ky); // 换成别的图，kx、ky：横着竖着各多铺几遍
 
 private:
     struct Tex { SDL_GPUTexture *t = nullptr; SDL_GPUSampler *s = nullptr; int w = 1, h = 1; float kx = 1, ky = 1; };
-    struct Dot { float draw, color, u, v, x, y, z, w, mx, my, none[2]; }; // 和 pick.frag 对应。draw：第几块网格，-1 是什么都没有，-2 是角色；mx、my：一整张贴图盖几米
+    struct Dot { float draw, color, u, v, x, y, z, w, mx, my, tri, none; }; // 和 pick.frag 对应。draw：第几块网格，-1 是什么都没有，-2 是角色；mx、my：一整张贴图盖几米；tri：这块网格的第几个三角形
     std::vector<Dot> ask(const View &v);
     size_t upload(SDL_GPUCommandBuffer *cmd, SDL_Surface *img, bool pixel, bool repeat, Tex &to); // 回占多少字节
 

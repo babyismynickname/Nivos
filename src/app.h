@@ -23,6 +23,7 @@ struct Args {
     bool full = false;       // --fullscreen
     std::string script;      // --script 文件：不开窗口，照脚本跑一遍
     std::string out = ".";   // --out 文件夹：截图存到哪
+    bool keep = false;       // --keep：脚本里的 diff 都当 keep，用同一份脚本留底图
 };
 
 // 读命令行、启动 SDL、开窗口。跑脚本时不开窗口，回空的

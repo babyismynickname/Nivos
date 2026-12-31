@@ -13,6 +13,14 @@ struct Near {
     std::vector<Block> blocks;                                 // 附近的障碍，从近到远
 };
 
+// 看得见的东西和走得到的地方对不对得上
+struct Scan {
+    struct Spot { V3 at; float size; const Origin *from; }; // 中心、多少平方米、是谁做的（没有记就是空的）
+    std::vector<Spot> through; // 看着挡路，其实能穿过去
+    std::vector<Spot> bare;    // 走不进去，可是那里什么都看不见
+    std::vector<Spot> cut;     // 能走，可是从角色这里过不去
+};
+
 struct Nav {
     // more：场景包的矩形之外，另外算作障碍的圆
     void build(const Scene &scene, std::vector<Circle> more = {});
@@ -23,6 +31,8 @@ struct Nav {
     std::vector<V3> route(float x, float z, float tx, float tz) const;
     // (x, z) 能不能走、周围 reach 米内有哪些障碍；from 是角色站的地方，用来判断走不走得到
     Near look(float x, float z, float reach, V3 from) const;
+    // 把整个场景查一遍；三张单子都从大到小
+    Scan scan(V3 from) const;
 
 private:
     const Scene *scene = nullptr;

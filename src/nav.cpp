@@ -77,6 +77,87 @@ Near Nav::look(float x, float z, float reach, V3 from) const {
     std::stable_sort(n.blocks.begin(), n.blocks.end(), [](auto &a, auto &b) { return a.dist < b.dist; });
     return n;
 }
+Scan Nav::scan(V3 from) const {
+    // 每一格上面有没有东西：body 是角色身子那么高的地方有，any 是只要高出地面就算。记的是 list 里第几个，0 是没有
+    struct What { int draw, tri; };
+    std::vector<What> list{{-1, -1}};
+    std::vector<int> body(gw * gh), any(gw * gh);
+    for (int di = 0; di < (int)scene->draws.size(); di++) {
+        const Draw &d = scene->draws[di];
+        if (d.attach != STATIC) continue;
+        const bool soft = d.flags & CARDS; // 花草本来就穿得过去；但是丛生的灌木算看得见的东西，贴地的草不算
+        const float low = soft ? .35f : .1f;
+        for (Uint32 k = 0; k < d.instanceCount; k++) {
+            const auto &m = scene->instances[d.firstInstance + k].row;
+            for (Uint32 i = 0; i < d.indexCount; i += 3) {
+                V3 p[3];
+                for (int c = 0; c < 3; c++) {
+                    const float *q = scene->verts[d.vertexOffset + scene->indices[d.firstIndex + i + c]].pos;
+                    p[c] = {m[0][0] * q[0] + m[0][1] * q[1] + m[0][2] * q[2] + m[0][3], m[1][0] * q[0] + m[1][1] * q[1] + m[1][2] * q[2] + m[1][3], m[2][0] * q[0] + m[2][1] * q[1] + m[2][2] * q[2] + m[2][3]};
+                }
+                if (std::max({p[0].y, p[1].y, p[2].y}) < low || std::min({p[0].y, p[1].y, p[2].y}) > 2) continue;
+                // 在三角形上每隔 8 厘米点一下，看落在哪一格
+                const V3 a = p[1] - p[0], b = p[2] - p[0];
+                const int n = (int)std::ceil(std::max({length(a), length(b), length(b - a)}) / .08f);
+                for (int u = 0; u <= n; u++) for (int v = 0; u + v <= n; v++) {
+                    V3 at = n ? p[0] + a * (u / (float)n) + b * (v / (float)n) : p[0];
+                    if (at.y < low || at.y > 2) continue;
+                    int c = cell(at.x, at.z);
+                    if (c < 0 || (any[c] && (soft || body[c]))) continue;
+                    if (list.back().draw != di || list.back().tri != int(i / 3)) list.push_back({di, int(i / 3)});
+                    any[c] = (int)list.size() - 1;
+                    if (!soft && at.y > .35f && at.y < 1) body[c] = any[c];
+                }
+            }
+        }
+    }
+    auto who = [&](int w) { return w ? scene->originOf(list[w].draw, list[w].tri) : nullptr; };
+    // 挨在一起的格子算一处
+    std::vector<char> seen(gw * gh);
+    auto group = [&](auto in, std::vector<Scan::Spot> &out) {
+        std::fill(seen.begin(), seen.end(), 0);
+        for (int i = 0; i < gw * gh; i++) {
+            if (seen[i] || !in(i)) continue;
+            std::vector<int> todo{i};
+            seen[i] = 1;
+            float x = 0, z = 0;
+            for (size_t k = 0; k < todo.size(); k++) {
+                int c = todo[k], cx = c % gw, cz = c / gw;
+                x += middle(c).x; z += middle(c).z;
+                for (int dz = -1; dz <= 1; dz++) for (int dx = -1; dx <= 1; dx++) {
+                    int nx = cx + dx, nz = cz + dz, q = nz * gw + nx;
+                    if (nx >= 0 && nz >= 0 && nx < gw && nz < gh && !seen[q] && in(q)) { seen[q] = 1; todo.push_back(q); }
+                }
+            }
+            const float n = (float)todo.size();
+            // 报最中间那一格，免得弯弯绕绕的一片报到外面去
+            int mid = todo[0];
+            for (int c : todo) if (std::hypot(middle(c).x - x / n, middle(c).z - z / n) < std::hypot(middle(mid).x - x / n, middle(mid).z - z / n)) mid = c;
+            out.push_back({middle(mid), n * CELL * CELL, who(body[mid])});
+        }
+        std::stable_sort(out.begin(), out.end(), [](auto &a, auto &b) { return a.size > b.size; });
+    };
+    Scan s;
+    const int me = stand(from.x, from.z), home = me < 0 ? -1 : area[me];
+    group([&](int c) { return area[c] == home && body[c]; }, s.through);
+    group([&](int c) { return area[c] && area[c] != home; }, s.cut);
+    // 看不见的墙：角色碰得到的障碍，半米内什么都没有。按格子查，一大块障碍里只有一角有东西也查得出来
+    auto close = [&](int c, float reach, auto in) {
+        const int n = (int)(reach / CELL), cx = c % gw, cz = c / gw;
+        for (int z = std::max(0, cz - n); z <= std::min(gh - 1, cz + n); z++) for (int x = std::max(0, cx - n); x <= std::min(gw - 1, cx + n); x++) if (std::hypot(x - cx, z - cz) * CELL <= reach && in(z * gw + x)) return true;
+        return false;
+    };
+    group([&](int c) { return !area[c] && inSolid(middle(c).x, middle(c).z) && close(c, .7f, [&](int q) { return area[q] == home; }) && !close(c, .5f, [&](int q) { return any[q] != 0; }); }, s.bare);
+    // 零星一两格多半是方方的障碍比斜着、圆着的东西大出来的角，不算；除非那块障碍从头到尾什么都没有
+    std::erase_if(s.bare, [&](const Scan::Spot &p) {
+        if (p.size > 3.5f * CELL * CELL) return false;
+        auto empty = [&](Rect r) { for (float z = r.z0; z <= r.z1; z += CELL / 2) for (float x = r.x0; x <= r.x1; x += CELL / 2) { int c = cell(x, z); if (c >= 0 && any[c]) return false; } return true; };
+        for (auto &r : scene->solid) if (p.at.x > r.x0 && p.at.x < r.x1 && p.at.z > r.z0 && p.at.z < r.z1 && empty(r)) return false;
+        for (auto &o : circles) if (std::hypot(p.at.x - o.x, p.at.z - o.z) < o.r && empty({o.x - o.r, o.x + o.r, o.z - o.r, o.z + o.r})) return false;
+        return true;
+    });
+    return s;
+}
 bool Nav::clear(V3 a, V3 b) const {
     int n = (int)std::ceil(length(b - a) / .05f);
     for (int i = 0; i <= n; i++) { V3 p = a + (b - a) * (n ? i / (float)n : 0); int c = cell(p.x, p.z); if (c < 0 || !area[c]) return false; }

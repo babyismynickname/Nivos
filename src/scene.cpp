@@ -2,6 +2,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <sstream>
 
 bool headless = false;
 std::string appName = "程序";
@@ -74,6 +75,28 @@ void Scene::load(const std::string &path) {
     r.append(walk, r.i());
     spin.x = r.fl(); spin.y = r.fl(); spin.z = r.fl(); sprayX = r.fl(); sprayZ = r.fl(); extra = r.fl();
     r.append(bits, r.i());
+    if (headless) loadOrigins(path + ".txt");
+}
+
+// 第一行是场景包的 CRC32，对不上就是旧的，不用。后面一行一条：第几块网格、从第几个三角形起、谁做的、一小段代码（可以没有），用制表符隔开
+void Scene::loadOrigins(const std::string &path) {
+    if (!SDL_GetPathInfo(path.c_str(), nullptr)) { originsWhy = "场景包没有带来源"; return; }
+    auto f = readFile(path);
+    std::stringstream in(std::string(f.begin(), f.end()));
+    std::string line;
+    std::getline(in, line);
+    if (std::strtoul(line.c_str(), nullptr, 16) != SDL_crc32(0, file.data(), file.size())) { originsWhy = "来源和场景包对不上，请重新导出"; return; }
+    while (std::getline(in, line)) {
+        std::stringstream s(line);
+        std::string draw, first, who, code;
+        std::getline(s, draw, '\t'); std::getline(s, first, '\t'); std::getline(s, who, '\t'); std::getline(s, code);
+        if (!who.empty()) origins.push_back({std::atoi(draw.c_str()), std::atoi(first.c_str()), who, code});
+    }
+}
+
+const Origin *Scene::originOf(int draw, int triangle) const {
+    auto it = std::upper_bound(origins.begin(), origins.end(), std::make_pair(draw, triangle), [](auto &k, const Origin &o) { return k < std::make_pair(o.draw, o.first); });
+    return it == origins.begin() || (--it)->draw != draw ? nullptr : &*it;
 }
 
 bool Scene::hit(V3 o, V3 dir, float cut, V3 &at) const {

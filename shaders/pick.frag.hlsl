@@ -7,6 +7,7 @@ struct PIn {
     float3 wpos : TEXCOORD2;
     float3 col : TEXCOORD3;
     float3 shadow : TEXCOORD4;
+    uint tri : SV_PrimitiveID;
 };
 struct POut { float4 what : SV_Target0; float4 at : SV_Target1; float4 size : SV_Target2; };
 
@@ -29,5 +30,6 @@ POut main(PIn i) {
     float3 p = ddx(i.wpos), r = ddy(i.wpos);
     float det = a.x * b.y - a.y * b.x;
     o.size = det == 0 ? 0 : float4(length(p * b.y - r * a.y), length(r * a.x - p * b.x), 0, 0) / abs(det);
+    o.size.z = i.tri;
     return o;
 }

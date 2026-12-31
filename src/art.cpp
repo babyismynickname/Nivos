@@ -52,6 +52,9 @@ std::string Renderer::pick(const View &v, float right, float down) {
         std::printf("，%d 块网格在用", uses);
     }
     std::printf("；底色 #%06x；材质 %d；在 %.2f %.2f %.2f\n", (unsigned)d.color, mat, d.x, d.y, d.z);
+    const Origin *o = scene_->originOf((int)d.draw, (int)d.tri);
+    std::printf("pick   来源：%s\n", o ? o->who.c_str() : scene_->originsWhy.empty() ? "没有记" : scene_->originsWhy.c_str());
+    if (o && !o->code.empty()) std::printf("pick   代码：%s\n", o->code.c_str());
     return "";
 }
 
@@ -72,6 +75,40 @@ std::string Renderer::pickArea(const View &v, Area a) {
         else std::printf("%s\n", t == -1 ? "没有贴图，只有颜色" : t == -2 ? "角色" : "背景");
     }
     if (list.size() > most) std::printf("pick   还有 %d 种更少的没列\n", int(list.size() - most));
+    return "";
+}
+
+std::string Renderer::find(const std::string &word) const {
+    if (!scene_->originsWhy.empty()) return scene_->originsWhy;
+    struct Spot { V3 at; int n; const Origin *from; };
+    std::vector<Spot> spots; // 离得近的并成一处
+    int total = 0;
+    for (size_t k = 0; k < scene_->origins.size(); k++) {
+        auto &o = scene_->origins[k];
+        if (o.who.find(word) == std::string::npos && o.code.find(word) == std::string::npos) continue;
+        const Draw &d = scene_->draws[o.draw];
+        const bool last = k + 1 == scene_->origins.size() || scene_->origins[k + 1].draw != o.draw;
+        const Uint32 from = d.firstIndex + o.first * 3, to = last ? d.firstIndex + d.indexCount : d.firstIndex + scene_->origins[k + 1].first * 3;
+        V3 lo{1e9f, 1e9f, 1e9f}, hi = lo * -1;
+        for (Uint32 i = from; i < to; i++) { const float *p = scene_->verts[d.vertexOffset + scene_->indices[i]].pos; lo = {std::min(lo.x, p[0]), std::min(lo.y, p[1]), std::min(lo.z, p[2])}; hi = {std::max(hi.x, p[0]), std::max(hi.y, p[1]), std::max(hi.z, p[2])}; }
+        const V3 mid = (lo + hi) * .5f;
+        for (Uint32 i = 0; i < d.instanceCount; i++) {
+            const auto &m = scene_->instances[d.firstInstance + i].row;
+            V3 at{m[0][0] * mid.x + m[0][1] * mid.y + m[0][2] * mid.z + m[0][3], m[1][0] * mid.x + m[1][1] * mid.y + m[1][2] * mid.z + m[1][3], m[2][0] * mid.x + m[2][1] * mid.y + m[2][2] * mid.z + m[2][3]};
+            if (d.attach == SPIN) at = at + scene_->spin;
+            if (d.attach == DROPS) at = at + V3{scene_->sprayX, 1.2f, scene_->sprayZ};
+            total++;
+            auto near_ = std::find_if(spots.begin(), spots.end(), [&](const Spot &s) { return std::hypot(s.at.x - at.x, s.at.z - at.z) < 4; });
+            if (near_ == spots.end()) spots.push_back({at, 1, &o});
+            else near_->n++;
+        }
+    }
+    if (!total) return "来源里没有「" + word + "」";
+    std::stable_sort(spots.begin(), spots.end(), [](auto &a, auto &b) { return a.n > b.n; });
+    std::printf("find %s 有 %d 件，分在 %d 处（4 米内算一处）\n", word.c_str(), total, (int)spots.size());
+    const size_t most = 10;
+    for (size_t i = 0; i < spots.size() && i < most; i++) std::printf("find   %.2f %.2f %.2f 一带 %d 件：%s\n", spots[i].at.x, spots[i].at.y, spots[i].at.z, spots[i].n, spots[i].from->who.c_str());
+    if (spots.size() > most) std::printf("find   还有 %d 处没列\n", int(spots.size() - most));
     return "";
 }
 
