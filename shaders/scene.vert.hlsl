@@ -1,4 +1,4 @@
-// 场景里所有东西的顶点着色器。SHADOW：画影子图
+// 场景里所有东西的顶点着色器。SHADOW：画影子图；WHO：查画面用，多交一个「第几处」
 #include "common.hlsli"
 
 struct VIn {
@@ -10,6 +10,9 @@ struct VIn {
     float4 m1 : TEXCOORD5;
     float4 m2 : TEXCOORD6;
     float4 icol : TEXCOORD7;
+#ifdef WHO
+    uint copy : SV_InstanceID;
+#endif
 };
 struct VOut {
     float2 uv : TEXCOORD0;
@@ -17,6 +20,9 @@ struct VOut {
     float3 wpos : TEXCOORD2;
     float3 col : TEXCOORD3;
     float3 shadow : TEXCOORD4;
+#ifdef WHO
+    nointerpolation float copy : TEXCOORD5;
+#endif
     float4 pos : SV_Position;
 };
 
@@ -54,5 +60,8 @@ VOut main(VIn i) {
     o.uv = i.uv * uvT.xy + uvT.zw;
     o.shadow = mul(shadowMat, float4(w + wn * .035, 1)).xyz;
     o.pos = mul(viewProj, float4(w, 1));
+#ifdef WHO
+    o.copy = i.copy;
+#endif
     return o;
 }

@@ -78,45 +78,34 @@ std::string Renderer::pickArea(const View &v, Area a) {
     return "";
 }
 
-std::string Renderer::find(const std::string &word) const {
-    if (!scene_->originsWhy.empty()) return scene_->originsWhy;
+std::string Renderer::find(const Target &t) const {
     struct Spot { V3 at; int n; const Origin *from; };
     std::vector<Spot> spots; // 离得近的并成一处
-    int total = 0;
-    for (size_t k = 0; k < scene_->origins.size(); k++) {
-        auto &o = scene_->origins[k];
-        if (o.who.find(word) == std::string::npos && o.code.find(word) == std::string::npos) continue;
-        const Draw &d = scene_->draws[o.draw];
-        const bool last = k + 1 == scene_->origins.size() || scene_->origins[k + 1].draw != o.draw;
-        const Uint32 from = d.firstIndex + o.first * 3, to = last ? d.firstIndex + d.indexCount : d.firstIndex + scene_->origins[k + 1].first * 3;
-        V3 lo{1e9f, 1e9f, 1e9f}, hi = lo * -1;
-        for (Uint32 i = from; i < to; i++) { const float *p = scene_->verts[d.vertexOffset + scene_->indices[i]].pos; lo = {std::min(lo.x, p[0]), std::min(lo.y, p[1]), std::min(lo.z, p[2])}; hi = {std::max(hi.x, p[0]), std::max(hi.y, p[1]), std::max(hi.z, p[2])}; }
-        const V3 mid = (lo + hi) * .5f;
-        for (Uint32 i = 0; i < d.instanceCount; i++) {
-            const auto &m = scene_->instances[d.firstInstance + i].row;
-            V3 at{m[0][0] * mid.x + m[0][1] * mid.y + m[0][2] * mid.z + m[0][3], m[1][0] * mid.x + m[1][1] * mid.y + m[1][2] * mid.z + m[1][3], m[2][0] * mid.x + m[2][1] * mid.y + m[2][2] * mid.z + m[2][3]};
-            if (d.attach == SPIN) at = at + scene_->spin;
-            if (d.attach == DROPS) at = at + V3{scene_->sprayX, 1.2f, scene_->sprayZ};
-            total++;
-            auto near_ = std::find_if(spots.begin(), spots.end(), [&](const Spot &s) { return std::hypot(s.at.x - at.x, s.at.z - at.z) < 4; });
-            if (near_ == spots.end()) spots.push_back({at, 1, &o});
-            else near_->n++;
-        }
+    int partly;
+    std::string why;
+    auto ids = scene_->choose(t, partly, why);
+    if (!why.empty()) return why;
+    for (int i : ids) {
+        const Part &p = scene_->parts()[i];
+        const V3 at = p.mid();
+        auto near_ = std::find_if(spots.begin(), spots.end(), [&](const Spot &s) { return std::hypot(s.at.x - at.x, s.at.z - at.z) < 4; });
+        if (near_ == spots.end()) spots.push_back({at, 1, p.by});
+        else near_->n++;
     }
-    if (!total) return "来源里没有「" + word + "」";
     std::stable_sort(spots.begin(), spots.end(), [](auto &a, auto &b) { return a.n > b.n; });
-    std::printf("find %s 有 %d 件，分在 %d 处（4 米内算一处）\n", word.c_str(), total, (int)spots.size());
+    std::printf("find %s 有 %d 件，分在 %d 处（4 米内算一处）", t.word.c_str(), (int)ids.size(), (int)spots.size());
+    if (partly) std::printf("；还有 %d 件只有一部分在圈里", partly);
+    std::printf("\n");
     const size_t most = 10;
     for (size_t i = 0; i < spots.size() && i < most; i++) std::printf("find   %.2f %.2f %.2f 一带 %d 件：%s\n", spots[i].at.x, spots[i].at.y, spots[i].at.z, spots[i].n, spots[i].from->who.c_str());
     if (spots.size() > most) std::printf("find   还有 %d 处没列\n", int(spots.size() - most));
     return "";
 }
-
 // 场景包里的图是从最下面一行开始存的，存出来、换进去都翻一下，人看着是正的
 std::string Renderer::saveTexture(int i, const std::string &path) {
     if (i < 0 || i >= (int)tex.size()) return "没有这张贴图，编号是 0 到 " + std::to_string((int)tex.size() - 1);
     auto &t = scene_->textures[i];
-    SDL_Surface *s = SDL_LoadPNG_IO(SDL_IOFromConstMem(t.png, t.size), true);
+    SDL_Surface *s = t.img ? SDL_DuplicateSurface(t.img) : SDL_LoadPNG_IO(SDL_IOFromConstMem(t.png, t.size), true);
     bool ok = s && SDL_FlipSurface(s, SDL_FLIP_VERTICAL) && SDL_SavePNG(s, path.c_str());
     SDL_DestroySurface(s);
     if (!ok) return "贴图存不了：" + path;

@@ -76,7 +76,7 @@ SDL_GPUTexture *Renderer::target(int tw, int th, SDL_GPUTextureFormat f, bool is
     return check(SDL_CreateGPUTexture(dev, &c), "画布");
 }
 
-void Renderer::init(SDL_Window *win, const Scene &s, const Pet &p, const std::vector<Light> &l) {
+void Renderer::init(SDL_Window *win, Scene &s, const Pet &p, const std::vector<Light> &l) {
     scene_ = &s;
     petLook = p;
     lights = l;
@@ -106,7 +106,7 @@ void Renderer::init(SDL_Window *win, const Scene &s, const Pet &p, const std::ve
     const auto NOCOLOR = SDL_GPU_TEXTUREFORMAT_INVALID;
     for (int s = 0; s < 3; s++) {
         for (int k = 0; k < 3; k++) scene[k][s] = pipeline("scene.vert", FS[k], 2, 2, 2, CULL[s], SCENE, HDR);
-        if (headless) what[s] = pipeline("scene.vert", "pick.frag", 2, 1, 1, CULL[s], SCENE, SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT, false, 3);
+        if (headless) what[s] = pipeline("scene.vert.WHO", "pick.frag", 2, 1, 1, CULL[s], SCENE, SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT, false, 3);
         SDL_GPUCullMode back = CULL[s == 2 ? 2 : 1 - s]; // 影子图里画背面，少出斑纹
         shadow[0][s] = pipeline("scene.vert.SHADOW", "shadow.frag", 2, 0, 0, back, SCENE, NOCOLOR);
         shadow[1][s] = pipeline("scene.vert.SHADOW", "shadow.frag.CUT", 2, 1, 1, back, SCENE, NOCOLOR);
@@ -193,6 +193,9 @@ void Renderer::loadTextures() {
 static std::vector<Vertex> loadPet(const std::string &name, float height, std::vector<Uint32> &idx, float &size, float &low);
 
 void Renderer::loadMeshes() {
+    for (auto **b : {&vb, &ib, &inst, &dyn}) if (*b) SDL_ReleaseGPUBuffer(dev, *b); // 场景临时改过，整个重传
+    if (dynUp) SDL_ReleaseGPUTransferBuffer(dev, dynUp);
+    stale = false;
     std::vector<Vertex> v = scene_->verts;
     std::vector<Uint32> ix = scene_->indices;
     { // 飘的小片用的 1×1 小方片
@@ -286,11 +289,14 @@ void Renderer::post(SDL_GPUCommandBuffer *cmd, SDL_GPUGraphicsPipeline *p, SDL_G
     SDL_EndGPURenderPass(rp);
 }
 
+Mat Renderer::proj() const { return perspective(2 * std::atan(std::tan(FOV / 2) * lowH / unit / LOWH), lowW / (float)lowH, NEAR_, FAR_); }
+
 void Renderer::frame(const View &g, SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *out, bool toFile, SDL_GPUTexture *const *ask) {
+    if (stale) loadMeshes();
     const double t = g.time;
     // 镜头和太阳
     Mat view = lookAt(g.eye, g.target);
-    Mat proj = perspective(2 * std::atan(std::tan(FOV / 2) * lowH / unit / LOWH), lowW / (float)lowH, NEAR_, FAR_), vp = proj * view;
+    Mat proj = this->proj(), vp = proj * view;
     const V3 SO{-11, 13, -5.5f}, SF = normalize(SO), SR = normalize(cross({0, 1, 0}, SF)), SU = cross(SF, SR);
     Mat sunVP;
     { // 影子范围跟着镜头走；按影子图的一格对齐，走路时影子边不抖
@@ -358,6 +364,7 @@ void Renderer::frame(const View &g, SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *o
         bindScene(inst);
         SDL_GPUGraphicsPipeline *cur = nullptr;
         int curTex = -2, curObj = -2;
+        float curCut = 0;
         for (int i : order) {
             const Draw &d = scene_->draws[i];
             const Material &m = scene_->materials[d.mat];
@@ -365,7 +372,7 @@ void Renderer::frame(const View &g, SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *o
             bool test = m.emissive.w > 0;
             auto *p = shadow[test][m.side];
             if (p != cur) { SDL_BindGPUGraphicsPipeline(rp, cur = p); curTex = -2; }
-            if (test && curTex != m.tex) { SDL_GPUTextureSamplerBinding b{tex[m.tex].t, tex[m.tex].s}; SDL_BindGPUFragmentSamplers(rp, 0, &b, 1); V4 c{m.emissive.w}; SDL_PushGPUFragmentUniformData(cmd, 0, &c, sizeof c); curTex = m.tex; }
+            if (test && (curTex != m.tex || curCut != m.emissive.w)) { SDL_GPUTextureSamplerBinding b{tex[m.tex].t, tex[m.tex].s}; SDL_BindGPUFragmentSamplers(rp, 0, &b, 1); V4 c{m.emissive.w}; SDL_PushGPUFragmentUniformData(cmd, 0, &c, sizeof c); curTex = m.tex; curCut = m.emissive.w; }
             int obj = d.attach || test ? -1 : 0;
             if (obj < 0 || obj != curObj) { VObj o{model(d.attach), test ? uvOf(m) : V4{1, 1, 0, 0}}; SDL_PushGPUVertexUniformData(cmd, 1, &o, sizeof o); curObj = obj; }
             SDL_DrawGPUIndexedPrimitives(rp, d.indexCount, d.instanceCount, d.firstIndex, d.vertexOffset, d.firstInstance);
@@ -453,7 +460,7 @@ void Renderer::frame(const View &g, SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *o
         // 水珠和飘的小片
         bindScene(dyn);
         cur = nullptr; dirty = true;
-        if (drops) { Draw d = *drops; d.firstInstance = nBits; d.instanceCount = 90; draw(d, scene[2][0], I4); }
+        if (drops && drops->indexCount) { Draw d = *drops; d.firstInstance = nBits; d.instanceCount = 90; draw(d, scene[2][0], I4); }
         {
             SDL_BindGPUGraphicsPipeline(rp, scene[2][2]);
             SDL_GPUTextureSamplerBinding b[2] = {{white.t, white.s}, {shadowMap, sShadow}};

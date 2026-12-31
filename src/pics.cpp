@@ -1,6 +1,7 @@
 #include "pics.h"
 #include <SDL3/SDL.h>
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 
@@ -98,6 +99,20 @@ std::string sheetPics(const std::string &dir, const std::string &name, const std
     }
     for (auto *p : pics) SDL_DestroySurface(p);
     return bad;
+}
+
+std::string cropPic(const std::string &dir, const std::string &name, Area a, int &w, int &h) {
+    SDL_Surface *p = loadPic(dir + "/" + name + ".png");
+    if (!p) return "截图读不出来：" + name;
+    SDL_Rect r{int(a.u0 * p->w), int(a.v0 * p->h), 0, 0};
+    r.w = w = std::clamp(int(std::ceil(a.u1 * p->w)), r.x + 1, p->w) - r.x;
+    r.h = h = std::clamp(int(std::ceil(a.v1 * p->h)), r.y + 1, p->h) - r.y;
+    SDL_Surface *c = SDL_CreateSurface(r.w, r.h, SDL_PIXELFORMAT_RGBA32);
+    SDL_SetSurfaceBlendMode(p, SDL_BLENDMODE_NONE);
+    const bool ok = c && SDL_BlitSurface(p, &r, c, nullptr) && SDL_SavePNG(c, (dir + "/" + name + ".png").c_str());
+    SDL_DestroySurface(p);
+    SDL_DestroySurface(c);
+    return ok ? "" : "图存不了：" + name;
 }
 
 std::string colorPic(const std::string &dir, const std::string &name, Area a) {

@@ -2,6 +2,7 @@
 // 画面：影子、场景、角色、后期。画什么由游戏每帧交来的 View 决定
 #include "pics.h"
 #include "scene.h"
+#include <memory>
 
 constexpr float FOV = 28 * PI / 180; // 镜头上下能看多宽
 
@@ -50,7 +51,7 @@ struct Renderer {
     Look look;
     float petTall() const { return petLook.height; }
 
-    void init(SDL_Window *win, const Scene &scene, const Pet &pet, const std::vector<Light> &lights); // win 可以是空的：只截图
+    void init(SDL_Window *win, Scene &scene, const Pet &pet, const std::vector<Light> &lights); // win 可以是空的：只截图。scene 要一直留着，脚本里的 hide、move、place 会临时改它
     void resize(int w, int h);
     // toFile：画到截图用的画布；ask：不空时再画一遍，记下每一点是什么（三张颜色、一张深度，给 pick 用）
     void frame(const View &v, SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *out, bool toFile, SDL_GPUTexture *const *ask = nullptr);
@@ -63,16 +64,36 @@ struct Renderer {
     std::string pick(const View &v, float right, float down);  // 画面上这一点是什么
     std::string pickArea(const View &v, Area a);               // 这一块里都有哪些贴图，各占多少
     std::string saveTexture(int i, const std::string &path);   // 场景包里的第 i 张贴图存成 png
-    std::string find(const std::string &word) const;           // 来源里有这几个字的东西都在哪
+    std::string find(const Target &t) const;                   // 来源里有这几个字的东西都在哪
     std::string swapTexture(int i, const std::string &path, float kx, float ky); // 换成别的图，kx、ky：横着竖着各多铺几遍
+
+    // 看清场景里有什么、临时改场景，在 edit.cpp。改动只在这份脚本里有效
+    std::string list(const View &v, Area a);                   // 这一块里都有哪些东西，各占多少
+    std::string hide(const Target &t);
+    std::string move(const Target &t, V3 by, float degrees);   // 挪开这么多米，绕着自己的中心转
+    std::string place(const std::string &path, float x, float z, float tall, float degrees); // 放一个 glb 模型，缩放到 tall 米高
+    std::string undo();                                        // 上面三样改的全部还原
+    // 这个镜头下 want 里的几件看得见多少
+    struct Seen { int dots = 0; Area box{1, 1, 0, 0}; float hidden = 0; std::string who; }; // 几个点；框在哪；画面里的那部分被挡住几成，主要是谁挡的
+    std::vector<V3> spread(const std::vector<int> &want) const; // 在它们表面上撒一把点，给 seen 算被挡住多少
+    Seen seen(const View &v, const std::vector<int> &want, const std::vector<V3> &skin);
+    const Scene &where() const { return *scene_; }
 
 private:
     struct Tex { SDL_GPUTexture *t = nullptr; SDL_GPUSampler *s = nullptr; int w = 1, h = 1; float kx = 1, ky = 1; };
-    struct Dot { float draw, color, u, v, x, y, z, w, mx, my, tri, none; }; // 和 pick.frag 对应。draw：第几块网格，-1 是什么都没有，-2 是角色；mx、my：一整张贴图盖几米；tri：这块网格的第几个三角形
+    struct Dot { float draw, color, u, v, x, y, z, w, mx, my, tri, copy; }; // 和 pick.frag 对应。draw：第几块网格，-1 是什么都没有，-2 是角色；mx、my：一整张贴图盖几米；tri、copy：这块网格的第几个三角形、第几处
     std::vector<Dot> ask(const View &v);
     size_t upload(SDL_GPUCommandBuffer *cmd, SDL_Surface *img, bool pixel, bool repeat, Tex &to); // 回占多少字节
 
-    const Scene *scene_ = nullptr;
+    std::string around(const std::vector<int> &skip, V3 lo, V3 hi) const; // 这个框里还有哪些别的东西
+    std::string kinds(const std::vector<int> &ids) const;
+    Mat proj() const; // 镜头的投影矩阵
+    void remember(); // 第一次改之前留一份，给 undo 用
+    struct Before { std::vector<Uint32> indices; std::vector<Instance> instances; std::vector<Draw> draws; size_t verts, origins, textures, materials; };
+    std::unique_ptr<Before> before;
+    bool stale = false; // 场景改过，下次画之前要重传
+
+    Scene *scene_ = nullptr;
     Pet petLook;
     std::vector<Light> lights;
     std::vector<Tex> tex;

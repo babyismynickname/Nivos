@@ -91,6 +91,7 @@ Scan Nav::scan(V3 from, float tall) const {
         for (Uint32 k = 0; k < d.instanceCount; k++) {
             const auto &m = scene->instances[d.firstInstance + k].row;
             for (Uint32 i = 0; i < d.indexCount; i += 3) {
+                if (const Uint32 *t = &scene->indices[d.firstIndex + i]; t[0] == t[1] && t[1] == t[2]) continue; // 被 hide 藏掉的
                 V3 p[3];
                 for (int c = 0; c < 3; c++) {
                     const float *q = scene->verts[d.vertexOffset + scene->indices[d.firstIndex + i + c]].pos;

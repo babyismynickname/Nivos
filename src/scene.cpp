@@ -5,11 +5,12 @@
 #include <sstream>
 
 bool headless = false;
+int scriptRow = 0;
 std::string appName = "程序";
 
 void fail(const std::string &why) {
     const char *e = SDL_GetError();
-    std::string s = why + (e && *e ? std::string("\n") + e : "");
+    std::string s = (scriptRow ? "FAIL 第 " + std::to_string(scriptRow) + " 行：" : "") + why + (e && *e ? std::string("\n") + e : "");
     std::fprintf(stderr, "%s\n", s.c_str());
     if (!headless) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, (appName + "打不开").c_str(), s.c_str(), nullptr);
     std::exit(1);
