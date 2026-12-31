@@ -1,5 +1,6 @@
 #pragma once
 // 窗口、主循环、自检脚本。游戏实现 App，引擎负责把它跑起来
+#include "nav.h"
 #include "render.h"
 
 // 游戏要实现的几件事。位置都是米，x 向东、z 向南
@@ -15,6 +16,7 @@ struct App {
     virtual V3 at() const = 0;                                // 角色现在在哪
     virtual bool inSolid() const = 0;                         // 角色是不是卡在障碍里
     virtual View view() const = 0;
+    virtual const Nav *ground() const { return nullptr; }     // 走路用的寻路，自检的 near 要查它；没有就不用管
 };
 
 struct Args {

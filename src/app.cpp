@@ -1,6 +1,76 @@
 #include "app.h"
 #include <cstdio>
+#include <set>
 #include <sstream>
+
+// near 的回答：先说能不能走，再从近到远列障碍
+static void look(const Nav &nav, V3 me, float x, float z, float reach) {
+    static const char *why[] = {"能走", "能走，但从角色这里过不去", "不能走，在障碍里", "不能走，紧挨着障碍", "不能走，在能走的范围外面"};
+    static const char *dir[] = {"东", "东南", "南", "西南", "西", "西北", "北", "东北"};
+    Near n = nav.look(x, z, reach, me);
+    std::printf("near %g %g %s", x, z, why[n.why]);
+    if (!n.any) std::printf("；整个场景都没有能走的地方");
+    else if (n.why != Near::OPEN) std::printf("；最近走得到的是 %.2f %.2f，差 %.1f 米", n.spot.x, n.spot.z, std::hypot(n.spot.x - x, n.spot.z - z));
+    std::printf("；%g 米内有 %d 个障碍\n", reach, (int)n.blocks.size());
+    const size_t most = 8;
+    for (size_t i = 0; i < n.blocks.size() && i < most; i++) {
+        auto &b = n.blocks[i];
+        if (b.dist > 0) std::printf("near   %s %.1f 米：", dir[(int)std::lround(std::atan2(b.to.z, b.to.x) / (PI / 4)) & 7], b.dist);
+        else std::printf("near   就在里面：");
+        if (b.round) std::printf("圆 中心 %.2f %.2f 半径 %.2f\n", (b.box.x0 + b.box.x1) / 2, (b.box.z0 + b.box.z1) / 2, (b.box.x1 - b.box.x0) / 2);
+        else std::printf("方 x %.2f 到 %.2f，z %.2f 到 %.2f\n", b.box.x0, b.box.x1, b.box.z0, b.box.z1);
+    }
+    if (n.blocks.size() > most) std::printf("near   还有 %d 个更远的没列\n", int(n.blocks.size() - most));
+}
+
+static SDL_Surface *loadPic(const std::string &path) {
+    SDL_Surface *a = SDL_LoadPNG(path.c_str()), *b = a ? SDL_ConvertSurface(a, SDL_PIXELFORMAT_RGBA32) : nullptr;
+    SDL_DestroySurface(a);
+    return b;
+}
+// 和底图比，打一行结果；有变化时把变了的那块前后并排存成 名字.diff.png。回空的是没问题，否则是哪里不对
+static std::string compare(const std::string &dir, const std::string &name, float most) {
+    std::string side = dir + "/" + name + ".diff.png";
+    SDL_RemovePath(side.c_str()); // 上次的结果不留着，免得看错
+    SDL_Surface *a = loadPic(dir + "/keep/" + name + ".png"), *b = loadPic(dir + "/" + name + ".png");
+    std::string bad;
+    char s[200];
+    if (!a) bad = "没有底图，改之前先写 keep " + name;
+    else if (!b) bad = "截图读不出来：" + name;
+    else if (a->w != b->w || a->h != b->h) { std::snprintf(s, sizeof s, "大小不一样，底图 %dx%d，现在 %dx%d", a->w, a->h, b->w, b->h); bad = s; }
+    else {
+        int n = 0, top = 0, x0 = a->w, x1 = -1, y0 = a->h, y1 = -1, part[9] = {};
+        for (int y = 0; y < a->h; y++) for (int x = 0; x < a->w; x++) {
+            const Uint8 *p = (Uint8 *)a->pixels + y * a->pitch + x * 4, *q = (Uint8 *)b->pixels + y * b->pitch + x * 4;
+            int d = std::max({std::abs(p[0] - q[0]), std::abs(p[1] - q[1]), std::abs(p[2] - q[2])});
+            top = std::max(top, d);
+            if (!d) continue; // 同一台电脑上同一份脚本截两次，一个点都不会差
+            n++;
+            part[y * 3 / a->h * 3 + x * 3 / a->w]++;
+            x0 = std::min(x0, x); x1 = std::max(x1, x); y0 = std::min(y0, y); y1 = std::max(y1, y);
+        }
+        float share = n * 100.f / (a->w * a->h);
+        if (!n) std::printf("diff %s 没变\n", name.c_str());
+        else {
+            static const char *where[] = {"左上", "正上", "右上", "左边", "正中", "右边", "左下", "正下", "右下"};
+            int k = int(std::max_element(part, part + 9) - part);
+            std::printf("diff %s 变了 %d 个点 %.3f%%，最大差 %d（满分 255）；右 %.2f 到 %.2f，下 %.2f 到 %.2f；%s最多，占 %d%%\n", name.c_str(), n, share, top,
+                        x0 / (float)a->w, (x1 + 1) / (float)a->w, y0 / (float)a->h, (y1 + 1) / (float)a->h, where[k], int(part[k] * 100. / n));
+            x0 = std::max(0, x0 - 8); y0 = std::max(0, y0 - 8); // 留一点边，看得出是哪里
+            SDL_Rect r{x0, y0, std::min(a->w, x1 + 9) - x0, std::min(a->h, y1 + 9) - y0}, to{r.w + 4, 0, r.w, r.h};
+            SDL_Surface *two = SDL_CreateSurface(r.w * 2 + 4, r.h, SDL_PIXELFORMAT_RGBA32);
+            for (auto *i : {a, b}) SDL_SetSurfaceBlendMode(i, SDL_BLENDMODE_NONE);
+            SDL_BlitSurface(a, &r, two, nullptr);
+            SDL_BlitSurface(b, &r, two, &to);
+            if (!SDL_SavePNG(two, side.c_str())) bad = "对比图存不了：" + side;
+            SDL_DestroySurface(two);
+        }
+        if (most >= 0 && share > most) { std::snprintf(s, sizeof s, "画面变了 %.3f%%，超过了 %g%%", share, most); bad = s; }
+    }
+    SDL_DestroySurface(a);
+    SDL_DestroySurface(b);
+    return bad;
+}
 
 // 自检：一行一条命令，# 开头是注释。有一条不对就返回 1，并打一行 FAIL。
 //   at x z                    把角色放到某处，不画
@@ -9,11 +79,15 @@
 //   bench 帧数 [毫秒]          量画一张要多久；写了毫秒，中位数超过就算错
 //   size 宽 高                 之后截图和 bench 的画面大小
 //   shot 名字 时间 x z [raw]   截图；walkshot 名字 x z 秒；turn 名字 角度
+//   near x z [米]              查这一点：能不能走、从角色这里走不走得到、周围几米内（不写是 6）有哪些障碍
+//   keep 名字                  把这次截的图留作底图，以后的 diff 和它比
+//   diff 名字 [百分比]         这次截的图和底图比：变了多少、在哪；写了百分比，超过就算错
 static int runScript(const std::string &path, const std::string &outDir, App &g, Renderer &r) {
     auto f = readFile(path);
     std::stringstream in(std::string(f.begin(), f.end()));
     double t = 2;
     int row = 0, bad = 0;
+    std::set<std::string> taken; // 这次截过的图：keep 和 diff 只认这些，免得拿到上次剩下的
     for (std::string line; std::getline(in, line);) {
         row++;
         std::stringstream s(line);
@@ -29,6 +103,7 @@ static int runScript(const std::string &path, const std::string &outDir, App &g,
             g.step(t, 0, true);
             View v = g.view();
             r.shot(v, outDir + "/" + name + ".png", raw.empty() ? "" : outDir + "/" + name);
+            taken.insert(name);
             std::printf("shot %s %d %d wide=%.4f cut=%.3f draws=%d shadow=%d\n", name.c_str(), r.lowW, r.lowH, v.wide, v.cut, r.stats.draws, r.stats.shadowDraws);
         } else if (c == "go" || c == "click") {
             float a, b, sec;
@@ -50,12 +125,30 @@ static int runScript(const std::string &path, const std::string &outDir, App &g,
             double u = t;
             for (int i = 0; i < sec * 60; i++) { u += 1 / 60.; g.step(u, 1 / 60.f); }
             r.shot(g.view(), outDir + "/" + name + ".png", "");
+            taken.insert(name);
             std::printf("walkshot %s -> %.2f %.2f\n", name.c_str(), g.at().x, g.at().z);
         } else if (c == "turn") { // 转到某个朝向截一张：turn 名字 角度
             float deg;
             s >> name >> deg;
             g.face(deg * PI / 180);
             r.shot(g.view(), outDir + "/" + name + ".png", "");
+            taken.insert(name);
+        } else if (c == "near") {
+            float x, z, reach;
+            if (!(s >> x >> z)) { bad++; std::printf("FAIL 第 %d 行：near 后面要写 x z\n", row); continue; }
+            if (!(s >> reach)) reach = 6;
+            if (g.ground()) look(*g.ground(), g.at(), x, z, reach);
+            else { bad++; std::printf("FAIL 第 %d 行：游戏没有交出寻路（App::ground），查不了\n", row); }
+        } else if (c == "keep" || c == "diff") {
+            float most = -1;
+            s >> name;
+            if (!(s >> most)) most = -1;
+            std::string why;
+            if (!taken.count(name)) why = "这份脚本前面还没截过 " + name;
+            else if (c == "diff") why = compare(outDir, name, most);
+            else if (!SDL_CreateDirectory((outDir + "/keep").c_str()) || !SDL_CopyFile((outDir + "/" + name + ".png").c_str(), (outDir + "/keep/" + name + ".png").c_str())) why = "底图存不了：" + name;
+            else std::printf("keep %s\n", name.c_str());
+            if (!why.empty()) { bad++; std::printf("FAIL 第 %d 行：%s\n", row, why.c_str()); }
         } else if (c == "bench") { // 边走边画，等显卡画完再画下一张，量的是整张画面的时间
             int n;
             double most = 0;

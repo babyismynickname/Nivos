@@ -3,6 +3,7 @@
 #include <queue>
 
 constexpr float CELL = .2f; // 格子的边长，米
+constexpr float BODY = .22f; // 离障碍至少这么远才能走，米
 
 bool Nav::inSolid(float x, float z, float m) const {
     for (auto &c : circles) if (std::hypot(x - c.x, z - c.z) < c.r + m) return true;
@@ -10,7 +11,7 @@ bool Nav::inSolid(float x, float z, float m) const {
     return false;
 }
 bool Nav::canWalk(float x, float z) const {
-    if (inSolid(x, z, .22f)) return false;
+    if (inSolid(x, z, BODY)) return false;
     for (auto &r : scene->walk) if (x > r.x0 && x < r.x1 && z > r.z0 && z < r.z1) return true;
     return false;
 }
@@ -55,6 +56,27 @@ int Nav::nearest(float px, float pz, int in) const {
     }
     return best;
 }
+int Nav::stand(float px, float pz) const {
+    int c = cell(px, pz);
+    return c < 0 || !area[c] ? nearest(px, pz, 0) : c;
+}
+Near Nav::look(float x, float z, float reach, V3 from) const {
+    Near n{};
+    int c = cell(x, z), me = stand(from.x, from.z);
+    n.any = me >= 0;
+    n.spot = {x, 0, z};
+    if (c >= 0 && area[c]) n.why = area[c] == area[me] ? Near::OPEN : Near::CUT_OFF;
+    else if (inSolid(x, z)) n.why = Near::INSIDE;
+    else if (c >= 0 && inSolid(middle(c).x, middle(c).z, BODY)) n.why = Near::TOO_CLOSE;
+    else n.why = Near::OUTSIDE;
+    if (n.any && n.why != Near::OPEN) n.spot = middle(nearest(x, z, area[me]));
+
+    auto add = [&](bool round, Rect r, V3 to, float dist) { if (dist <= reach) n.blocks.push_back({round, r, dist, to}); };
+    for (auto &r : scene->solid) { V3 to{std::clamp(x, r.x0, r.x1) - x, 0, std::clamp(z, r.z0, r.z1) - z}; add(false, r, to, length(to)); }
+    for (auto &o : circles) { V3 to{o.x - x, 0, o.z - z}; add(true, {o.x - o.r, o.x + o.r, o.z - o.r, o.z + o.r}, to, std::max(0.f, length(to) - o.r)); }
+    std::stable_sort(n.blocks.begin(), n.blocks.end(), [](auto &a, auto &b) { return a.dist < b.dist; });
+    return n;
+}
 bool Nav::clear(V3 a, V3 b) const {
     int n = (int)std::ceil(length(b - a) / .05f);
     for (int i = 0; i <= n; i++) { V3 p = a + (b - a) * (n ? i / (float)n : 0); int c = cell(p.x, p.z); if (c < 0 || !area[c]) return false; }
@@ -62,8 +84,7 @@ bool Nav::clear(V3 a, V3 b) const {
 }
 
 std::vector<V3> Nav::route(float x, float z, float tx, float tz) const {
-    int from = cell(x, z), to = cell(tx, tz);
-    if (from < 0 || !area[from]) from = nearest(x, z, 0);
+    int from = stand(x, z), to = cell(tx, tz);
     if (from < 0) return {};
     V3 end{tx, 0, tz};
     if (to < 0 || area[to] != area[from]) { to = nearest(tx, tz, area[from]); end = middle(to); }
