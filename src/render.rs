@@ -4,6 +4,7 @@ use crate::gpu::*;
 use crate::util::{asset, fail, headless};
 use crate::window::{self, Window};
 use bytemuck::{Pod, Zeroable};
+use nivos_core::app::{FOV, View};
 use nivos_core::model::load_shape;
 use nivos_core::picture::Picture;
 use nivos_core::*;
@@ -13,8 +14,6 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
 
-/// 镜头上下能看多宽
-pub const FOV: f32 = 28. * PI / 180.;
 /// 描边、遮蔽的粗细按「竖着 540 格」算，换分辨率看着一样粗
 const LOWH: f32 = 540.;
 const SHADOW: u32 = 4096;
@@ -31,30 +30,6 @@ pub(crate) const NOTHING: [f32; 4] = [-1., 0., 0., 0.];
 /// 一圈。只取四位小数，不要改：截图要和底图一个点不差
 #[allow(clippy::approx_constant)]
 const ROUND: f64 = 6.2832;
-
-/// 每帧画面要的东西，游戏填好交给 Renderer
-#[derive(Clone, Default)]
-pub struct View {
-    pub time: f64,
-    /// 镜头在哪、对准哪
-    pub eye: V3,
-    pub target: V3,
-    /// 飘的小片围着这一点循环出现
-    pub center: V3,
-    /// 影子范围的中心
-    pub sun_at: V3,
-    /// 镜头拉远了多少，0 到 1：影子范围和景深跟着变
-    pub wide: f32,
-    /// 镜头到对准点的距离
-    pub focus: f32,
-    /// 「可切」的墙切到多高
-    pub cut: f32,
-    /// 角色在哪、朝哪
-    pub pet_pos: V3,
-    pub pet_yaw: f32,
-    /// 落点在哪、出现了多久；不画就是空的
-    pub mark: Option<(V3, f32)>,
-}
 
 /// 角色：模型、贴图（assets 里的文件名）、站起来多高、各部位的颜色
 #[derive(Clone)]

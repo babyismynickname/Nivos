@@ -1,6 +1,6 @@
 //! 重画贴图之前查的：哪些贴图拉长了、太糊、太细，一张贴图用在哪
 use crate::art::{What, most_first};
-use crate::render::{FOV, Renderer, View};
+use crate::render::Renderer;
 use nivos_core::parts::{Part, Target, inner};
 use nivos_core::*;
 use std::collections::{BTreeMap, BTreeSet};

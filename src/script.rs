@@ -1,7 +1,7 @@
 //! 自检脚本：一行一条命令，# 开头是注释。有一条不对就返回 1，并打一行 FAIL。命令的写法在 说明.md 里
-use crate::app::{App, Args};
 use crate::pics::{self, Area};
-use crate::render::{Renderer, SHOT, To, View};
+use crate::render::{Renderer, SHOT, To};
+use crate::run::Args;
 use crate::util::{Short, fail, set_row};
 use nivos_core::nav::{Nav, Spot, Stand};
 use nivos_core::parts::{Target, brief};

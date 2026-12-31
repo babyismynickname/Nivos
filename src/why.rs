@@ -2,7 +2,7 @@
 use crate::art::What;
 use crate::gpu::Region;
 use crate::pics::Area;
-use crate::render::{Renderer, SHOT, To, View};
+use crate::render::{Renderer, SHOT, To};
 use crate::util::Short;
 use nivos_core::parts::brief;
 use nivos_core::*;

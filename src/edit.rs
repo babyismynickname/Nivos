@@ -1,7 +1,7 @@
 //! 看清画面里有哪些东西，临时藏掉、挪开、放模型进来。改的是内存里的场景，下次画之前整个重传给显卡
 use crate::art::{What, most_first};
 use crate::pics::Area;
-use crate::render::{Renderer, View};
+use crate::render::Renderer;
 use crate::util::Short;
 use nivos_core::model::load_model;
 use nivos_core::parts::{Part, Target, tidy};

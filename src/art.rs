@@ -1,7 +1,7 @@
 //! 美术用的：查画面上是什么、导出贴图、临时换贴图。打出结果；回错的是哪里不对
 use crate::gpu::{DEPTH, Region};
 use crate::pics::Area;
-use crate::render::{Asked, FLOATS, NOTHING, Renderer, SHOT, To, View};
+use crate::render::{Asked, FLOATS, NOTHING, Renderer, SHOT, To};
 use crate::util::Short;
 use bytemuck::{Pod, Zeroable};
 use nivos_core::parts::Target;

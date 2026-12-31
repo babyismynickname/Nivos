@@ -79,6 +79,11 @@ impl Window {
     pub(crate) fn ptr(&self) -> *mut SDL_Window {
         self.0.0
     }
+    pub fn title(&self, title: &str) {
+        let title = c(title);
+        // SAFETY: 窗口开着，标题活到这次调用之后
+        unsafe { SDL_SetWindowTitle(self.ptr(), title.as_ptr()) };
+    }
     /// 宽和高，和鼠标的位置一个单位
     pub fn size(&self) -> (i32, i32) {
         let (mut w, mut h) = (0, 0);

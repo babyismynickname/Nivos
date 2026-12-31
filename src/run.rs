@@ -1,44 +1,11 @@
-//! 主循环。游戏实现 App，引擎负责把它跑起来
+//! 读命令行、开窗口、主循环。游戏实现的 App 在 core/src/app.rs
 use crate::gpulog;
-use crate::render::{Renderer, To, View};
+use crate::render::{Renderer, To};
 use crate::script::run_script;
 use crate::util::{APP, fail, set_headless};
 use crate::window::{self, Window};
-use nivos_core::nav::Nav;
-use nivos_core::*;
+use nivos_core::app::App;
 use std::time::Instant;
-
-/// 游戏要实现的几件事。位置都是米，x 向东、z 向南。要查场景的，场景会一起交过来
-pub trait App {
-    /// 把角色直接放到某处
-    fn place(&mut self, x: f32, z: f32);
-    /// 走去这里
-    fn go_to(&mut self, x: f32, z: f32);
-    /// 点了画面上的一点：u 向右、v 向下，都是 0 到 1
-    fn click(&mut self, scene: &Scene, u: f32, v: f32, aspect: f32);
-    /// 是不是按着鼠标一直跟着走
-    fn hold(&mut self, on: bool);
-    /// 转到某个朝向
-    fn face(&mut self, yaw: f32);
-    /// snap：直接到位，不要过渡（刚打开、截图时用）。场景里会开会关、会消失的东西在这里改
-    fn step(&mut self, scene: &mut Scene, t: f64, dt: f32, snap: bool);
-    fn moving(&self) -> bool;
-    /// 角色现在在哪
-    fn at(&self) -> V3;
-    /// 角色是不是卡在障碍里
-    fn in_solid(&self) -> bool;
-    fn view(&self) -> View;
-    /// 场景的障碍可能变过，用了寻路的在这里叫 Nav::sync
-    fn sync(&mut self, _scene: &Scene) {}
-    /// 抄一份自己，自检的 sharp 要拿去到处走；没有就用原来这个走，走完放回原处
-    fn copy(&self) -> Option<Box<dyn App>> {
-        None
-    }
-    /// 走路用的寻路，自检的 near 要查它；没有就不用管
-    fn ground(&self) -> Option<&Nav> {
-        None
-    }
-}
 
 #[derive(Clone, Default)]
 pub struct Args {
@@ -126,6 +93,9 @@ pub fn run(app: &mut dyn App, r: &mut Renderer, win: Option<&Window>, args: &Arg
             next_aim = t + 0.1;
         }
         app.step(&mut r.scene, t, dt.max(1e-4), false);
+        if let Some(title) = app.title() {
+            win.title(&title);
+        }
         match screen {
             Some((to, w, h)) => {
                 r.resize(w, h);
