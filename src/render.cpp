@@ -35,7 +35,7 @@ SDL_GPUShader *Renderer::shader(const char *name, bool frag, int samplers, int u
     return check(SDL_CreateGPUShader(dev, &c), name);
 }
 
-SDL_GPUGraphicsPipeline *Renderer::pipeline(const char *vs, const char *fs, int vUni, int fTex, int fUni, SDL_GPUCullMode cull, int layout, SDL_GPUTextureFormat color, bool blend) {
+SDL_GPUGraphicsPipeline *Renderer::pipeline(const char *vs, const char *fs, int vUni, int fTex, int fUni, SDL_GPUCullMode cull, int layout, SDL_GPUTextureFormat color, bool blend, int colors) {
     using F = SDL_GPUVertexElementFormat;
     const F f2 = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, f3 = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, f4 = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4;
     SDL_GPUVertexAttribute a[8] = {{0, 0, f3, 0}, {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_SHORT4_NORM, 12}, {2, 0, f2, 20}, {3, 0, SDL_GPU_VERTEXELEMENTFORMAT_HALF4, 28}};
@@ -45,8 +45,8 @@ SDL_GPUGraphicsPipeline *Renderer::pipeline(const char *vs, const char *fs, int 
     if (layout == NONE) na = nb = 0;
 
     SDL_GPUShader *v = shader(vs, false, 0, vUni), *f = shader(fs, true, fTex, fUni);
-    SDL_GPUColorTargetDescription ct{};
-    ct.format = color;
+    SDL_GPUColorTargetDescription cts[3] = {}, &ct = cts[0];
+    for (auto &c : cts) c.format = color;
     if (blend) {
         ct.blend_state.enable_blend = true;
         ct.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA; ct.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
@@ -58,7 +58,7 @@ SDL_GPUGraphicsPipeline *Renderer::pipeline(const char *vs, const char *fs, int 
     p.vertex_input_state = {b, (Uint32)nb, a, (Uint32)na};
     p.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
     p.rasterizer_state.cull_mode = cull; p.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE; p.rasterizer_state.enable_depth_clip = true;
-    p.target_info.color_target_descriptions = &ct; p.target_info.num_color_targets = color == SDL_GPU_TEXTUREFORMAT_INVALID ? 0 : 1;
+    p.target_info.color_target_descriptions = cts; p.target_info.num_color_targets = color == SDL_GPU_TEXTUREFORMAT_INVALID ? 0 : colors;
     if (layout != NONE) {
         p.target_info.has_depth_stencil_target = true; p.target_info.depth_stencil_format = DEPTH;
         p.depth_stencil_state.enable_depth_test = true; p.depth_stencil_state.enable_depth_write = !blend; p.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS_OR_EQUAL;
@@ -106,6 +106,7 @@ void Renderer::init(SDL_Window *win, const Scene &s, const Pet &p, const std::ve
     const auto NOCOLOR = SDL_GPU_TEXTUREFORMAT_INVALID;
     for (int s = 0; s < 3; s++) {
         for (int k = 0; k < 3; k++) scene[k][s] = pipeline("scene.vert", FS[k], 2, 2, 2, CULL[s], SCENE, HDR);
+        if (headless) what[s] = pipeline("scene.vert", "pick.frag", 2, 1, 1, CULL[s], SCENE, SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT, false, 3);
         SDL_GPUCullMode back = CULL[s == 2 ? 2 : 1 - s]; // 影子图里画背面，少出斑纹
         shadow[0][s] = pipeline("scene.vert.SHADOW", "shadow.frag", 2, 0, 0, back, SCENE, NOCOLOR);
         shadow[1][s] = pipeline("scene.vert.SHADOW", "shadow.frag.CUT", 2, 1, 1, back, SCENE, NOCOLOR);
@@ -126,6 +127,30 @@ void Renderer::init(SDL_Window *win, const Scene &s, const Pet &p, const std::ve
 }
 
 // ───── 贴图：多线程解码，再传给显卡 ─────
+size_t Renderer::upload(SDL_GPUCommandBuffer *cmd, SDL_Surface *img, bool pixel, bool repeat, Tex &to) {
+    Uint32 W = img->w, H = img->h, n = W * H * 4, levels = 1;
+    if (!pixel) while ((std::max(W, H) >> levels) > 0) levels++;
+    SDL_GPUTextureCreateInfo c{};
+    c.type = SDL_GPU_TEXTURETYPE_2D; c.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB; c.width = W; c.height = H; c.layer_count_or_depth = 1; c.num_levels = levels;
+    c.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER | (levels > 1 ? SDL_GPU_TEXTUREUSAGE_COLOR_TARGET : 0);
+    to.t = check(SDL_CreateGPUTexture(dev, &c), "贴图");
+    to.s = pixel ? sPixel : repeat ? sRepeat : sClamp;
+    to.w = W; to.h = H;
+    SDL_GPUTransferBufferCreateInfo tc{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, n, 0};
+    auto *tb = check(SDL_CreateGPUTransferBuffer(dev, &tc), "上传缓冲");
+    auto *dst = (Uint8 *)SDL_MapGPUTransferBuffer(dev, tb, false);
+    for (Uint32 y = 0; y < H; y++) std::memcpy(dst + y * W * 4, (Uint8 *)img->pixels + y * img->pitch, W * 4);
+    SDL_UnmapGPUTransferBuffer(dev, tb);
+    auto *cp = SDL_BeginGPUCopyPass(cmd);
+    SDL_GPUTextureTransferInfo src{tb, 0, W, H};
+    SDL_GPUTextureRegion reg{};
+    reg.texture = to.t; reg.w = W; reg.h = H; reg.d = 1;
+    SDL_UploadToGPUTexture(cp, &src, &reg, false);
+    SDL_EndGPUCopyPass(cp);
+    if (levels > 1) SDL_GenerateMipmapsForGPUTexture(cmd, to.t);
+    SDL_ReleaseGPUTransferBuffer(dev, tb);
+    return levels > 1 ? size_t(n) * 4 / 3 : n;
+}
 void Renderer::loadTextures() {
     struct Job { const Uint8 *png; size_t size; bool repeat, pixel; Tex *to; SDL_Surface *img; };
     std::vector<Job> jobs;
@@ -155,28 +180,9 @@ void Renderer::loadTextures() {
     for (auto &j : jobs) {
         if (!j.img) fail("场景包里有贴图解不开，请重新导出");
         if (!cmd) cmd = SDL_AcquireGPUCommandBuffer(dev);
-        Uint32 W = j.img->w, H = j.img->h, n = W * H * 4, levels = 1;
-        if (!j.pixel) while ((std::max(W, H) >> levels) > 0) levels++;
-        SDL_GPUTextureCreateInfo c{};
-        c.type = SDL_GPU_TEXTURETYPE_2D; c.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB; c.width = W; c.height = H; c.layer_count_or_depth = 1; c.num_levels = levels;
-        c.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER | (levels > 1 ? SDL_GPU_TEXTUREUSAGE_COLOR_TARGET : 0);
-        j.to->t = check(SDL_CreateGPUTexture(dev, &c), "贴图");
-        j.to->s = j.pixel ? sPixel : j.repeat ? sRepeat : sClamp;
-        SDL_GPUTransferBufferCreateInfo tc{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, n, 0};
-        auto *tb = check(SDL_CreateGPUTransferBuffer(dev, &tc), "上传缓冲");
-        auto *dst = (Uint8 *)SDL_MapGPUTransferBuffer(dev, tb, false);
-        for (Uint32 y = 0; y < H; y++) std::memcpy(dst + y * W * 4, (Uint8 *)j.img->pixels + y * j.img->pitch, W * 4);
-        SDL_UnmapGPUTransferBuffer(dev, tb);
-        auto *cp = SDL_BeginGPUCopyPass(cmd);
-        SDL_GPUTextureTransferInfo src{tb, 0, W, H};
-        SDL_GPUTextureRegion reg{};
-        reg.texture = j.to->t; reg.w = W; reg.h = H; reg.d = 1;
-        SDL_UploadToGPUTexture(cp, &src, &reg, false);
-        SDL_EndGPUCopyPass(cp);
-        if (levels > 1) SDL_GenerateMipmapsForGPUTexture(cmd, j.to->t);
-        SDL_ReleaseGPUTransferBuffer(dev, tb);
+        size_t n = size_t(j.img->w) * j.img->h * 4;
+        bytes += upload(cmd, j.img, j.pixel, j.repeat, *j.to);
         SDL_DestroySurface(j.img);
-        bytes += n * (levels > 1 ? 4. / 3 : 1);
         if ((batch += n) > 64u << 20) { SDL_SubmitGPUCommandBuffer(cmd); cmd = nullptr; batch = 0; }
     }
     if (cmd) SDL_SubmitGPUCommandBuffer(cmd);
@@ -280,7 +286,7 @@ void Renderer::post(SDL_GPUCommandBuffer *cmd, SDL_GPUGraphicsPipeline *p, SDL_G
     SDL_EndGPURenderPass(rp);
 }
 
-void Renderer::frame(const View &g, SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *out, bool toFile) {
+void Renderer::frame(const View &g, SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *out, bool toFile, SDL_GPUTexture *const *ask) {
     const double t = g.time;
     // 镜头和太阳
     Mat view = lookAt(g.eye, g.target);
@@ -332,7 +338,7 @@ void Renderer::frame(const View &g, SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *o
     const Mat I4;
     auto model = [&](int attach) -> const Mat & { return attach == SPIN ? spinM : I4; };
     float F = std::floor((float)std::fmod(t * 4, 512.)), F5 = (float)std::fmod(std::floor(t * 5), 256.), F3 = (float)std::fmod(std::floor(t * 3), 256.), F6 = (float)std::fmod(std::floor(t * 6), 512.);
-    auto uvOf = [&](const Material &m) { V4 u = m.uv; if (m.anim == 1) { u.z = F5 / 256; u.w = F3 / 256; } if (m.anim == 2) u.z = F / 512; if (m.anim == 3) { u.z = F / 512; u.w = F6 / 512; } return u; };
+    auto uvOf = [&](const Material &m) { V4 u = m.uv; if (m.tex >= 0) { auto &x = tex[m.tex]; u = {u.x * x.kx, u.y * x.ky, u.z * x.kx, u.w * x.ky}; } if (m.anim == 1) { u.z = F5 / 256; u.w = F3 / 256; } if (m.anim == 2) u.z = F / 512; if (m.anim == 3) { u.z = F / 512; u.w = F6 / 512; } return u; };
     Mat petM = compose(g.petPos, axisAngle({0, 1, 0}, g.petYaw)) * compose({0, -petLow * petSize, 0}, {}, {petSize, petSize, petSize});
 
     stats.draws = stats.shadowDraws = 0;
@@ -374,9 +380,9 @@ void Renderer::frame(const View &g, SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *o
     SDL_PushGPUVertexUniformData(cmd, 0, &vs, sizeof vs);
     {
         FFrame ff{};
-        ff.sunDir = v4(SF); ff.sunCol = v4(hex(0xffe6c8) * 4.9f);
-        ff.fillDir = v4(normalize({-3, 5, 9})); ff.fillCol = v4(hex(0xe2e2e8) * 1.1f);
-        ff.sky = v4(hex(0xcdd4e0) * 1.8f); ff.ground = v4(hex(0x85847e) * 1.8f);
+        ff.sunDir = v4(SF); ff.sunCol = v4(hex(look.sun.color) * look.sun.power);
+        ff.fillDir = v4(normalize({-3, 5, 9})); ff.fillCol = v4(hex(look.fill.color) * look.fill.power);
+        ff.sky = v4(hex(look.sky.color) * look.sky.power); ff.ground = v4(hex(look.ground.color) * look.ground.power);
         for (size_t i = 0; i < lights.size() && i < 5; i++) { // 着色器里最多 5 盏
             const Light &f = lights[i];
             float k = f.flicker ? (float)(1 + std::sin(t * 13) * .12 + std::sin(t * 7.3) * .1) : 1.f;
@@ -467,6 +473,32 @@ void Renderer::frame(const View &g, SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *o
             for (auto *d : panes) for (auto *p : glass) draw(*d, p, I4);
         }
         SDL_EndGPURenderPass(rp);
+
+        if (ask) { // 同样的东西再画一遍，不算光，只记每一点是什么。飘的小片、水珠、落点不记；玻璃也不记，查到的是它后面的东西
+            SDL_GPUColorTargetInfo at[3] = {};
+            for (int k = 0; k < 3; k++) { at[k].texture = ask[k]; at[k].clear_color = {-1, 0, 0, 0}; at[k].load_op = SDL_GPU_LOADOP_CLEAR; at[k].store_op = SDL_GPU_STOREOP_STORE; }
+            dt.texture = ask[3];
+            rp = SDL_BeginGPURenderPass(cmd, at, 3, &dt);
+            bindScene(inst);
+            auto put = [&](int id, const Tex &x, V4 color, float test, float cutAt, int side, const VObj &o) {
+                SDL_BindGPUGraphicsPipeline(rp, what[side]);
+                SDL_GPUTextureSamplerBinding b{x.t, x.s};
+                SDL_BindGPUFragmentSamplers(rp, 0, &b, 1);
+                V4 f[2] = {color, {(float)id, test, cutAt}};
+                SDL_PushGPUFragmentUniformData(cmd, 0, f, sizeof f);
+                SDL_PushGPUVertexUniformData(cmd, 1, &o, sizeof o);
+            };
+            for (int i : order) {
+                const Draw &d = scene_->draws[i];
+                const Material &m = scene_->materials[d.mat];
+                if (d.attach == DROPS || m.transparent || !visible(d, fr)) continue;
+                put(i, m.tex < 0 ? white : tex[m.tex], m.color, m.emissive.w, m.cut ? g.cut : 1e9f, m.side, {model(d.attach), uvOf(m)});
+                SDL_DrawGPUIndexedPrimitives(rp, d.indexCount, d.instanceCount, d.firstIndex, d.vertexOffset, d.firstInstance);
+            }
+            put(-2, white, {1, 1, 1, 1}, 0, 1e9f, 0, {petM, {1, 1, 0, 0}});
+            SDL_DrawGPUIndexedPrimitives(rp, petMesh.count, 1, petMesh.first, petMesh.offset, 0);
+            SDL_EndGPURenderPass(rp);
+        }
     }
 
     // ── 后期 ──

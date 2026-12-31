@@ -4,7 +4,7 @@
 #include <sstream>
 
 // near 的回答：先说能不能走，再从近到远列障碍
-static void look(const Nav &nav, V3 me, float x, float z, float reach) {
+static void tellNear(const Nav &nav, V3 me, float x, float z, float reach) {
     static const char *why[] = {"能走", "能走，但从角色这里过不去", "不能走，在障碍里", "不能走，紧挨着障碍", "不能走，在能走的范围外面"};
     static const char *dir[] = {"东", "东南", "南", "西南", "西", "西北", "北", "东北"};
     Near n = nav.look(x, z, reach, me);
@@ -23,55 +23,6 @@ static void look(const Nav &nav, V3 me, float x, float z, float reach) {
     if (n.blocks.size() > most) std::printf("near   还有 %d 个更远的没列\n", int(n.blocks.size() - most));
 }
 
-static SDL_Surface *loadPic(const std::string &path) {
-    SDL_Surface *a = SDL_LoadPNG(path.c_str()), *b = a ? SDL_ConvertSurface(a, SDL_PIXELFORMAT_RGBA32) : nullptr;
-    SDL_DestroySurface(a);
-    return b;
-}
-// 和底图比，打一行结果；有变化时把变了的那块前后并排存成 名字.diff.png。回空的是没问题，否则是哪里不对
-static std::string compare(const std::string &dir, const std::string &name, float most) {
-    std::string side = dir + "/" + name + ".diff.png";
-    SDL_RemovePath(side.c_str()); // 上次的结果不留着，免得看错
-    SDL_Surface *a = loadPic(dir + "/keep/" + name + ".png"), *b = loadPic(dir + "/" + name + ".png");
-    std::string bad;
-    char s[200];
-    if (!a) bad = "没有底图，改之前先写 keep " + name;
-    else if (!b) bad = "截图读不出来：" + name;
-    else if (a->w != b->w || a->h != b->h) { std::snprintf(s, sizeof s, "大小不一样，底图 %dx%d，现在 %dx%d", a->w, a->h, b->w, b->h); bad = s; }
-    else {
-        int n = 0, top = 0, x0 = a->w, x1 = -1, y0 = a->h, y1 = -1, part[9] = {};
-        for (int y = 0; y < a->h; y++) for (int x = 0; x < a->w; x++) {
-            const Uint8 *p = (Uint8 *)a->pixels + y * a->pitch + x * 4, *q = (Uint8 *)b->pixels + y * b->pitch + x * 4;
-            int d = std::max({std::abs(p[0] - q[0]), std::abs(p[1] - q[1]), std::abs(p[2] - q[2])});
-            top = std::max(top, d);
-            if (!d) continue; // 同一台电脑上同一份脚本截两次，一个点都不会差
-            n++;
-            part[y * 3 / a->h * 3 + x * 3 / a->w]++;
-            x0 = std::min(x0, x); x1 = std::max(x1, x); y0 = std::min(y0, y); y1 = std::max(y1, y);
-        }
-        float share = n * 100.f / (a->w * a->h);
-        if (!n) std::printf("diff %s 没变\n", name.c_str());
-        else {
-            static const char *where[] = {"左上", "正上", "右上", "左边", "正中", "右边", "左下", "正下", "右下"};
-            int k = int(std::max_element(part, part + 9) - part);
-            std::printf("diff %s 变了 %d 个点 %.3f%%，最大差 %d（满分 255）；右 %.2f 到 %.2f，下 %.2f 到 %.2f；%s最多，占 %d%%\n", name.c_str(), n, share, top,
-                        x0 / (float)a->w, (x1 + 1) / (float)a->w, y0 / (float)a->h, (y1 + 1) / (float)a->h, where[k], int(part[k] * 100. / n));
-            x0 = std::max(0, x0 - 8); y0 = std::max(0, y0 - 8); // 留一点边，看得出是哪里
-            SDL_Rect r{x0, y0, std::min(a->w, x1 + 9) - x0, std::min(a->h, y1 + 9) - y0}, to{r.w + 4, 0, r.w, r.h};
-            SDL_Surface *two = SDL_CreateSurface(r.w * 2 + 4, r.h, SDL_PIXELFORMAT_RGBA32);
-            for (auto *i : {a, b}) SDL_SetSurfaceBlendMode(i, SDL_BLENDMODE_NONE);
-            SDL_BlitSurface(a, &r, two, nullptr);
-            SDL_BlitSurface(b, &r, two, &to);
-            if (!SDL_SavePNG(two, side.c_str())) bad = "对比图存不了：" + side;
-            SDL_DestroySurface(two);
-        }
-        if (most >= 0 && share > most) { std::snprintf(s, sizeof s, "画面变了 %.3f%%，超过了 %g%%", share, most); bad = s; }
-    }
-    SDL_DestroySurface(a);
-    SDL_DestroySurface(b);
-    return bad;
-}
-
 // 自检：一行一条命令，# 开头是注释。有一条不对就返回 1，并打一行 FAIL。
 //   at x z                    把角色放到某处，不画
 //   go x z 秒 [x z]            走去这里，最多走这么多秒；卡进墙里算错；写了后面的 x z 就还要停在那里（差 0.05 以内）
@@ -82,6 +33,11 @@ static std::string compare(const std::string &dir, const std::string &name, floa
 //   near x z [米]              查这一点：能不能走、从角色这里走不走得到、周围几米内（不写是 6）有哪些障碍
 //   keep 名字                  把这次截的图留作底图，以后的 diff 和它比
 //   diff 名字 [百分比]         这次截的图和底图比：变了多少、在哪；写了百分比，超过就算错
+//   pick 右 下 [右2 下2]       现在画面上的这一点是哪张贴图、多大、在哪；写了四个数就是一块，列出里面的贴图各占多少
+//   tex 编号 [图 [横 竖]]      只写编号：把这张贴图存成 png；写了图：换上去试（只在这份脚本里有效），横竖各多铺几遍
+//   look [哪种光 颜色 [强弱]]   临时改光：sun、sky、ground、fill；什么都不写就列出现在的值
+//   sheet 名字 图1 图2 …       这次截的几张拼成一张，标上 1、2、3
+//   color 名字 [右 下 右2 下2] 量平均颜色、蓝红比、明暗
 static int runScript(const std::string &path, const std::string &outDir, App &g, Renderer &r) {
     auto f = readFile(path);
     std::stringstream in(std::string(f.begin(), f.end()));
@@ -94,6 +50,10 @@ static int runScript(const std::string &path, const std::string &outDir, App &g,
         std::string c, name, raw;
         s >> c;
         if (c.empty() || c[0] == '#') continue;
+        auto nums = [&](std::vector<float> &n) { // 这一行剩下的都读成数；有一个不是数就回 false
+            for (std::string w; s >> w;) { char *end; n.push_back(std::strtof(w.c_str(), &end)); if (*end || !std::isfinite(n.back())) return false; }
+            return true;
+        };
         if (c == "size") { int w, h; s >> w >> h; r.resize(w, h); }
         else if (c == "at") { float x, z; s >> x >> z; g.place(x, z); g.step(t, 0, true); }
         else if (c == "shot") {
@@ -134,18 +94,17 @@ static int runScript(const std::string &path, const std::string &outDir, App &g,
             r.shot(g.view(), outDir + "/" + name + ".png", "");
             taken.insert(name);
         } else if (c == "near") {
-            float x, z, reach;
-            if (!(s >> x >> z)) { bad++; std::printf("FAIL 第 %d 行：near 后面要写 x z\n", row); continue; }
-            if (!(s >> reach)) reach = 6;
-            if (g.ground()) look(*g.ground(), g.at(), x, z, reach);
+            std::vector<float> n;
+            if (!nums(n) || n.size() < 2 || n.size() > 3) { bad++; std::printf("FAIL 第 %d 行：near 后面要写 x z，再加几米也行\n", row); continue; }
+            if (g.ground()) tellNear(*g.ground(), g.at(), n[0], n[1], n.size() == 3 ? n[2] : 6);
             else { bad++; std::printf("FAIL 第 %d 行：游戏没有交出寻路（App::ground），查不了\n", row); }
         } else if (c == "keep" || c == "diff") {
-            float most = -1;
-            s >> name;
-            if (!(s >> most)) most = -1;
+            std::vector<float> n;
             std::string why;
-            if (!taken.count(name)) why = "这份脚本前面还没截过 " + name;
-            else if (c == "diff") why = compare(outDir, name, most);
+            s >> name;
+            if (!nums(n) || n.size() > (c == "diff")) why = c == "diff" ? "diff 名字后面只能再写一个百分比" : "keep 后面只写名字";
+            else if (!taken.count(name)) why = "这份脚本前面还没截过 " + name;
+            else if (c == "diff") why = comparePics(outDir, name, n.empty() ? -1 : n[0]);
             else if (!SDL_CreateDirectory((outDir + "/keep").c_str()) || !SDL_CopyFile((outDir + "/" + name + ".png").c_str(), (outDir + "/keep/" + name + ".png").c_str())) why = "底图存不了：" + name;
             else std::printf("keep %s\n", name.c_str());
             if (!why.empty()) { bad++; std::printf("FAIL 第 %d 行：%s\n", row, why.c_str()); }
@@ -175,6 +134,55 @@ static int runScript(const std::string &path, const std::string &outDir, App &g,
             std::sort(ms.begin(), ms.end());
             std::printf("bench %dx%d n=%d median=%.2fms p99=%.2fms cpu=%.2fms draws=%d\n", r.w, r.h, n, ms[n / 2], ms[n * 99 / 100], cpu / n, r.stats.draws);
             if (most > 0 && ms[n / 2] > most) { bad++; std::printf("FAIL 第 %d 行：画一张要 %.2f 毫秒，超过了 %.2f\n", row, ms[n / 2], most); }
+        } else if (c == "pick" || c == "color" || c == "tex" || c == "look" || c == "sheet") {
+            std::string why, file;
+            std::vector<float> n;
+            const char *WHERE = "位置写占画面的几成，0 到 1；一块要写左上角和右下角四个数";
+            auto good = [](const std::vector<float> &n) { return n[0] >= 0 && n[1] >= 0 && n[2] <= 1 && n[3] <= 1 && n[0] < n[2] && n[1] < n[3]; };
+            if (c == "pick") {
+                if (!nums(n)) why = WHERE;
+                else if (n.size() == 2 && std::min(n[0], n[1]) >= 0 && std::max(n[0], n[1]) <= 1) why = r.pick(g.view(), n[0], n[1]);
+                else if (n.size() == 4 && good(n)) why = r.pickArea(g.view(), {n[0], n[1], n[2], n[3]});
+                else why = WHERE;
+            } else if (c == "color") {
+                s >> name;
+                const bool read = nums(n);
+                if (n.empty()) n = {0, 0, 1, 1};
+                if (!taken.count(name)) why = "这份脚本前面还没截过 " + name;
+                else if (!read || n.size() != 4 || !good(n)) why = WHERE;
+                else why = colorPic(outDir, name, {n[0], n[1], n[2], n[3]});
+            } else if (c == "tex") {
+                int i = -1;
+                std::string dump;
+                if (s >> i) dump = "tex" + std::to_string(i);
+                if (dump.empty()) why = "tex 后面要写贴图编号，用 pick 查";
+                else if (!(s >> file)) why = taken.count(dump) ? dump + " 已经是截图的名字，截图换个名字" : r.saveTexture(i, outDir + "/" + dump + ".png");
+                else if (!nums(n) || (n.size() && n.size() != 2)) why = "横竖铺几遍要写两个数";
+                else why = r.swapTexture(i, file, n.empty() ? 1 : n[0], n.empty() ? 1 : n[1]);
+            } else if (c == "look") {
+                const std::pair<const char *, Look::Lamp *> all[] = {{"sun", &r.look.sun}, {"sky", &r.look.sky}, {"ground", &r.look.ground}, {"fill", &r.look.fill}};
+                Look::Lamp *one = nullptr;
+                std::string color;
+                if (s >> name) {
+                    for (auto &[n, l] : all) if (name == n) one = l;
+                    s >> color;
+                    if (!one) why = "光只有 sun、sky、ground、fill 四种，没有 " + name;
+                    else if (color.size() != 6 || color.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos) why = "颜色要写六位，像 ffe6c8";
+                    else if (!nums(n) || n.size() > 1 || (n.size() && n[0] < 0)) why = "强弱要写一个不小于 0 的数";
+                    else { one->color = (unsigned)std::stoul(color, nullptr, 16); if (n.size()) one->power = n[0]; }
+                }
+                if (why.empty()) { std::printf("look"); for (auto &[n, l] : all) std::printf(" %s %06x %g", n, l->color, l->power); std::printf("\n"); }
+            } else {
+                std::vector<std::string> from;
+                s >> name;
+                if (taken.count(name)) why = "sheet 后面先写一个新名字，" + name + " 已经是截图了";
+                else SDL_RemovePath((outDir + "/" + name + ".png").c_str()); // 上次拼的不留着，免得看错
+                for (std::string v; s >> v;) from.push_back(v);
+                for (auto &v : from) if (!taken.count(v)) why = "这份脚本前面还没截过 " + v;
+                if (from.size() < 2) why = "sheet 后面要写名字，再写至少两张图";
+                if (why.empty()) why = sheetPics(outDir, name, from);
+            }
+            if (!why.empty()) { bad++; std::printf("FAIL 第 %d 行：%s\n", row, why.c_str()); }
         } else { bad++; std::printf("FAIL 第 %d 行：不认识的命令 %s\n", row, c.c_str()); }
     }
     return bad ? 1 : 0;
