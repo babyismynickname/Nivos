@@ -200,7 +200,8 @@ struct Pipelines {
     flat: Surfaces,
     /// 像真的光，Look::real 大于 0 时用。分开编，不开的时候一点都不多算
     real: Surfaces,
-    /// 不镂空、镂空
+    /// 只画深浅，镜头看到的。不镂空、镂空
+    depth: [Sides; 2],
     shadow: [Sides; 2],
     pet: Pipeline,
     pet_line: Pipeline,
@@ -392,7 +393,9 @@ fn build_pipelines(dev: &Device) -> Pipelines {
     };
     // 影子图里画背面，少出斑纹
     let shadow = |frag: &str, uses: (u32, u32)| [Front, Back, Both].map(|c| scene("scene.vert.SHADOW", frag, uses, c, (0, Format::INVALID), false));
+    let depth = |frag: &str, uses: (u32, u32)| CULL.map(|c| scene("scene.vert", frag, uses, c, (0, Format::INVALID), false));
     Pipelines {
+        depth: [depth("shadow.frag", (0, 0)), depth("shadow.frag.CUT", (1, 1))],
         flat: surfaces("scene.frag", "scene.frag.CUT", "comp.frag"),
         real: surfaces("scene.frag.REAL", "scene.frag.CUT_REAL", "comp.frag.REAL"),
         shadow: [shadow("shadow.frag", (0, 0)), shadow("shadow.frag.CUT", (1, 1))],
@@ -573,22 +576,21 @@ impl Renderer {
         let draw_mesh = |p: &mut Pass, m: Mesh| p.indexed(m.count, 1, m.first, m.offset, 0);
         let mut stats = Stats { draws: 0, shadow_draws: 0, ..this.stats };
 
-        // ── 影子图 ──
-        {
-            let p = &mut cmd.draw(&[], Some((&this.shadow_map, true)));
-            p.vert(0, &VFrame { view_proj: sun_vp, shadow: Mat::ONE, misc: v4(t as f32, 0., 0., 0.) });
-            let f = Frustum::new(&sun_vp);
+        // 只画深浅，不算颜色。回画了几样
+        let depths = |p: &mut Pass, pipes: &[Sides; 2], frame: &VFrame, f: &Frustum, wanted: &dyn Fn(&Draw, &Material) -> bool| {
+            p.vert(0, frame);
             p.mesh(&mesh.verts, &mesh.instances, &mesh.indices);
             let mut cur: Option<&Pipeline> = None;
             let mut cur_tex = None; // 哪张贴图、扣到什么程度
             let mut placed = false; // 位置是不是已经发过「不动」
+            let mut n = 0;
             for d in mesh.order.iter().map(|&i| &scene.draws[i]) {
                 let m = &scene.materials[d.mat];
-                if d.flags & CAST == 0 || d.attach == Attach::Drops || !visible(d, &f) {
+                if d.attach == Attach::Drops || !wanted(d, m) || !visible(d, f) {
                     continue;
                 }
                 let test = m.emissive.w > 0.;
-                let pipe = &this.pipes.shadow[usize::from(test)][m.side];
+                let pipe = &pipes[usize::from(test)][m.side];
                 if !cur.is_some_and(|c| Rc::ptr_eq(c, pipe)) {
                     p.pipeline(pipe);
                     (cur, cur_tex) = (Some(pipe), None);
@@ -605,8 +607,16 @@ impl Renderer {
                     placed = still;
                 }
                 draw(p, d);
-                stats.shadow_draws += 1;
+                n += 1;
             }
+            n
+        };
+
+        // ── 影子图 ──
+        {
+            let p = &mut cmd.draw(&[], Some((&this.shadow_map, true)));
+            let frame = VFrame { view_proj: sun_vp, shadow: Mat::ONE, misc: v4(t as f32, 0., 0., 0.) };
+            stats.shadow_draws = depths(p, &this.pipes.shadow, &frame, &Frustum::new(&sun_vp), &|d, _| d.flags & CAST != 0);
             p.vert(1, &VObj { model: pet_at, uv: plain });
             p.pipeline(&this.pipes.shadow[0][0]);
             draw_mesh(p, mesh.pet);
@@ -651,9 +661,15 @@ impl Renderer {
         }
         let pf = PetFrame { view_proj: vp, view, proj, misc: soft_time };
         let pet_obj = VObj { model: pet_at, uv: v4(0.007 / pet_size, 0., 0., 0.) }; // 第二组是描边的粗细
+        // 像真的光算一个点很贵：先只画一遍深浅，被挡住的点就不用算了
+        let early = this.look.real > 0. && why.is_none();
+        if early {
+            let p = &mut cmd.draw(&[], Some((&canvas.depth, true)));
+            depths(p, &this.pipes.depth, &vs, &f, &|d, m| !m.transparent && !m.cut && m.color.w >= 1. && d.flags & BLADES == 0);
+        }
         {
             let color = Color { texture: &canvas.rt, load: Load::Clear(sky()), cycle: true };
-            let mut brush = Brush::new(this, cmd.draw(&[color], Some((&canvas.depth, true))), g, &canvas.mirror);
+            let mut brush = Brush::new(this, cmd.draw(&[color], Some((&canvas.depth, !early))), g, &canvas.mirror);
             brush.p.vert(0, &vs);
             brush.p.frag(0, &ff);
             brush.mesh(&mesh.instances);

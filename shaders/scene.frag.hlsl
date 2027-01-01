@@ -50,27 +50,28 @@ float shadowAt(float3 c, float2 frag) {
     return s * .2;
 }
 
+static const float NEAR = 10, WIDE = 16; // 各查几个点。四个相邻的点各转一个角度，缩小以后等于四倍
 // 软影子：离挡光的东西越远越糊。先在附近找挡着的有多远，再按这个远近决定糊多宽
 float softShadow(float3 c, float3 n, float2 frag) {
     if (c.x < 0 || c.x > 1 || c.y < 0 || c.y > 1 || c.z > 1) return 1;
     float phi = quad(frag) * 6.283185307179586;
     float2 slope = float2(dot(n, sunR.xyz), dot(n, sunU.xyz)) / max(dot(n, sunDir.xyz), .25) * .01, m = float2(sunR.w, sunU.w);
     float wide = .045 * knobs.y, find = clamp(wide * 5, .02, .5), sum = 0, hit = 0;
-    for (int i = 0; i < 16; i++) {
-        float r = sqrt((i + .5) / 16.) * find, t = i * 2.399963229728653 + phi;
+    for (int i = 0; i < NEAR; i++) {
+        float r = sqrt((i + .5) / NEAR) * find, t = i * 2.399963229728653 + phi;
         float2 o = float2(cos(t), sin(t)) * r, q = c.xy + o * m;
         float d = shadowDep.SampleLevel(s_shadowDep, float2(q.x, 1 - q.y), 0).r;
         if (d < c.z + dot(slope, o) - .0006) { sum += d; hit++; }
     }
     if (hit < .5) return 1;
-    if (hit > 15.5) return 0; // 附近全挡着，不用细算
+    if (hit > NEAR - .5) return 0; // 附近全挡着，不用细算
     float r1 = clamp((c.z - sum / hit) * 100 * wide, .012, find), s = 0;
-    for (int j = 0; j < 28; j++) {
-        float r = sqrt((j + .5) / 28.) * r1, t = j * 2.399963229728653 + phi + 1;
+    for (int j = 0; j < WIDE; j++) {
+        float r = sqrt((j + .5) / WIDE) * r1, t = j * 2.399963229728653 + phi + 1;
         float2 o = float2(cos(t), sin(t)) * r, q = c.xy + o * m;
         s += shadowMap.SampleCmpLevelZero(s_shadowMap, float2(q.x, 1 - q.y), c.z + dot(slope, o) - .0005).r;
     }
-    return s / 28;
+    return s / WIDE;
 }
 
 // 二分阴影：太阳照到、照不到只有两档，交界是一条干净的边
@@ -107,7 +108,7 @@ float3 realLight(float3 n, PIn i, float2 frag, float3 albedo) {
     float3 flatN = n;
     if (water_) n = ripple(i.wpos.xz, fillDir.w);
     float d = dot(n, l), sh = 1;
-    FROM(5) if (flags.x > .5) sh = softShadow(i.shadow, flatN, frag);
+    FROM(5) if (flags.x > .5 && (d > 0 || leaf)) sh = softShadow(i.shadow, flatN, frag);
     float day = lerp(hard(d, .12) * (n.y > .4 ? .97 : .83), leaf ? saturate(d * .7 + .3) : saturate(d), k) * SUNK;
     float3 sun = sunCol.rgb * sh * day;
     // 从四面八方来的光

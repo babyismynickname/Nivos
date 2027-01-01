@@ -464,7 +464,7 @@ impl Commands {
         (!t.is_null() && w > 0 && h > 0).then(|| (Rc::new(Held { ptr: t, dev: self.dev.clone(), release: None }), w, h))
     }
 
-    /// 开始画一趟。depth 每次都先清干净
+    /// 开始画一趟。depth 后面那个：真是先清干净，假是接着上一趟画的深浅
     pub fn draw(&mut self, colors: &[Color], depth: Option<(&Texture, bool)>) -> Pass<'_> {
         let colors: Vec<SDL_GPUColorTargetInfo> = colors
             .iter()
@@ -483,14 +483,14 @@ impl Commands {
                 }
             })
             .collect();
-        let depth = depth.map(|(t, cycle)| SDL_GPUDepthStencilTargetInfo {
+        let depth = depth.map(|(t, fresh)| SDL_GPUDepthStencilTargetInfo {
             texture: t.ptr,
             clear_depth: 1.,
-            load_op: SDL_GPULoadOp::CLEAR,
+            load_op: if fresh { SDL_GPULoadOp::CLEAR } else { SDL_GPULoadOp::LOAD },
             store_op: SDL_GPUStoreOp::STORE,
             stencil_load_op: SDL_GPULoadOp::DONT_CARE,
             stencil_store_op: SDL_GPUStoreOp::DONT_CARE,
-            cycle,
+            cycle: fresh,
             ..Default::default()
         });
         let d = depth.as_ref().map_or(null(), |d| d as *const _);

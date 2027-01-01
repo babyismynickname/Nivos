@@ -10,8 +10,8 @@ float corner(float2 v, float d, float2 frag) {
     float3 c = place(v + float2(0, e.y), Z(v + float2(0, e.y))) - p, g = p - place(v - float2(0, e.y), Z(v - float2(0, e.y)));
     float3 n = normalize(cross(dot(a, a) < dot(b, b) ? a : b, dot(c, c) < dot(g, g) ? c : g));
     float phi = quad(frag) * 6.2831853, o = 0;
-    for (int i = 0; i < 20; i++) {
-        float h = 1 - (i + .5) / 20. * .86, t = i * 2.39996323 + phi, r = sqrt(1 - h * h);
+    for (int i = 0; i < 12; i++) {
+        float h = 1 - (i + .5) / 12. * .86, t = i * 2.39996323 + phi, r = sqrt(1 - h * h);
         float3 dir = float3(cos(t) * r, h, sin(t) * r);
         float3 x = normalize(cross(abs(n.y) < .9 ? float3(0, 1, 0) : float3(1, 0, 0), n)), y = cross(n, x);
         float far_ = .5 * (frac(i * .618 + quad(frag)) * .85 + .15);
@@ -19,7 +19,7 @@ float corner(float2 v, float d, float2 frag) {
         float z = Z(s.xy);
         o += smoothstep(.02, .05, s.z - z) * smoothstep(1.1, .4, s.z - z);
     }
-    return o / 20;
+    return o / 12;
 }
 float4 main(float2 v : TEXCOORD0, float4 pos : SV_Position) : SV_Target {
     float d = Z(v), o = 0.;

@@ -23,7 +23,7 @@ struct VOut {
 #ifdef WHO
     nointerpolation float copy : TEXCOORD5;
 #endif
-    float4 pos : SV_Position;
+    precise float4 pos : SV_Position; // 先画深浅、再画颜色，两趟算出来要一模一样
 };
 
 CB(Frame, 0, 1) {
