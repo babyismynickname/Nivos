@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use std::f32::consts::PI;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// 描边、遮蔽的粗细按「竖着 540 格」算，换分辨率看着一样粗
 const LOWH: f32 = 540.;
@@ -26,6 +26,10 @@ pub(crate) const FLOATS: Format = Format::R32G32B32A32_FLOAT;
 const DROPS: u32 = 90;
 /// 什么都没画到的地方：画面上是什么颜色、查画面时记成什么
 const SKY: u32 = 0xb8b2a2;
+/// 倒影里没东西的地方是天
+const MIRROR_SKY: [f32; 4] = [0.62, 0.74, 0.86, 1.];
+/// 正对太阳的面拿到几成太阳光，和 scene.frag 里的 SUNK 一样
+pub(crate) const SUN: f32 = 1.05;
 pub(crate) const NOTHING: [f32; 4] = [-1., 0., 0., 0.];
 /// 一圈。只取四位小数，不要改：截图要和底图一个点不差
 #[allow(clippy::approx_constant)]
@@ -52,7 +56,7 @@ pub struct Lamp {
     pub power: f32,
 }
 impl Lamp {
-    fn light(&self) -> V4 {
+    pub(crate) fn light(&self) -> V4 {
         (hex(self.color) * self.power).v4(0.)
     }
 }
@@ -67,11 +71,34 @@ pub struct Look {
     pub ground: Lamp,
     /// 到处都加一点
     pub fill: Lamp,
+    /// 太阳在哪边，从场景看过去。影子范围按 18 米左右的长度算
+    pub from: V3,
+    /// 光有多像真的：0 是二分阴影；1 是连续明暗、软影子、反弹光、反光、倒影；中间的数是两种掺着来
+    pub real: f32,
+    /// 下面四个只在 real 大于 0 时有用，1 是正常。影子多软
+    pub soft: f32,
+    /// 反弹光多强
+    pub bounce: f32,
+    /// 反光多亮
+    pub shine: f32,
+    /// 草叶多透光
+    pub thru: f32,
 }
 impl Default for Look {
     fn default() -> Look {
         let lamp = |color, power| Lamp { color, power };
-        Look { sun: lamp(0xffe6c8, 4.9), sky: lamp(0xcdd4e0, 1.8), ground: lamp(0x85847e, 1.8), fill: lamp(0xe2e2e8, 1.1) }
+        Look {
+            sun: lamp(0xffe6c8, 4.9),
+            sky: lamp(0xcdd4e0, 1.8),
+            ground: lamp(0x85847e, 1.8),
+            fill: lamp(0xe2e2e8, 1.1),
+            from: v3(-11., 13., -5.5),
+            real: 0.,
+            soft: 1.,
+            bounce: 1.,
+            shine: 1.,
+            thru: 1.,
+        }
     }
 }
 /// 一盏小灯。最多 5 盏
@@ -110,6 +137,14 @@ struct FFrame {
     fire_pos: [V4; 5],
     fire: [V4; 5],
     misc: V4,
+    eye: V4,
+    gi_lo: V4,
+    gi_dim: V4,
+    knobs: V4,
+    sun_r: V4,
+    sun_u: V4,
+    water: V4,
+    mirror: Mat,
 }
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -117,6 +152,12 @@ struct Post {
     size: V4,
     par: V4,
     sun: V4,
+    eye: V4,
+    cam_r: V4,
+    cam_u: V4,
+    cam_f: V4,
+    sky: V4,
+    knobs: V4,
 }
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -136,6 +177,8 @@ pub(crate) struct Tex {
     /// 换过的图，横着竖着各多铺几遍
     pub kx: f32,
     pub ky: f32,
+    /// 解开的图，种草、算反弹光要查颜色时才有
+    pub pic: Option<Arc<Picture>>,
 }
 #[derive(Clone, Copy)]
 struct Mesh {
@@ -145,15 +188,22 @@ struct Mesh {
 }
 /// 三种「两面怎么画」各一条
 type Sides = [Pipeline; 3];
-struct Pipelines {
+/// 画场景和加雾用的
+struct Surfaces {
     /// 照常、镂空、不受光
     scene: [Sides; 3],
     glass: [Pipeline; 2],
+    comp: Pipeline,
+}
+struct Pipelines {
+    /// 二分阴影
+    flat: Surfaces,
+    /// 像真的光，Look::real 大于 0 时用。分开编，不开的时候一点都不多算
+    real: Surfaces,
     /// 不镂空、镂空
     shadow: [Sides; 2],
     pet: Pipeline,
     pet_line: Pipeline,
-    comp: Pipeline,
     bright: Pipeline,
     blur: Pipeline,
     shot: Pipeline,
@@ -209,6 +259,9 @@ pub(crate) struct Canvas {
     pub ao: Texture,
     half1: Texture,
     half2: Texture,
+    /// 水面的倒影，宽高各是画面的一半
+    mirror: Texture,
+    mirror_depth: Texture,
 }
 impl Canvas {
     fn new(dev: &Device, w: u32, h: u32) -> Canvas {
@@ -231,6 +284,8 @@ impl Canvas {
             ao: to(low_w, low_h, HDR),
             half1: to(half_w, half_h, HDR),
             half2: to(half_w, half_h, HDR),
+            mirror: dev.target_cleared((w / 2).max(1), (h / 2).max(1), HDR, MIRROR_SKY),
+            mirror_depth: to((w / 2).max(1), (h / 2).max(1), DEPTH),
         }
     }
 }
@@ -276,6 +331,18 @@ pub struct Renderer {
     samplers: Samplers,
     meshes: Meshes,
     shadow_map: Texture,
+    pub(crate) light: Baked,
+}
+/// 提前算好的反弹光，在 bake.rs 里算
+pub(crate) struct Baked {
+    /// 红、绿、蓝各一张立体图
+    pub maps: [Texture; 3],
+    /// 三张图接在一起；没算过就是空的
+    pub data: Vec<u16>,
+    /// 从哪开始、几米一个点
+    pub lo: V4,
+    /// 三个方向各几个点，w 是 0 就是还没算
+    pub dim: V4,
 }
 
 fn sky() -> [f32; 4] {
@@ -317,16 +384,20 @@ fn build_pipelines(dev: &Device) -> Pipelines {
         })
     };
     let one = (1, HDR);
-    let lit = |frag: &str| CULL.map(|c| scene("scene.vert", frag, (2, 2), c, one, false));
+    let lit = |frag: &str| CULL.map(|c| scene("scene.vert", frag, (7, 2), c, one, false));
+    let surfaces = |plain: &str, cut: &str, comp: &str| Surfaces {
+        scene: [plain, cut, "scene.frag.UNLIT"].map(lit),
+        glass: [Front, Back].map(|c| scene("scene.vert", plain, (7, 2), c, one, true)),
+        comp: post(comp, 2, HDR),
+    };
     // 影子图里画背面，少出斑纹
     let shadow = |frag: &str, uses: (u32, u32)| [Front, Back, Both].map(|c| scene("scene.vert.SHADOW", frag, uses, c, (0, Format::INVALID), false));
     Pipelines {
-        scene: ["scene.frag", "scene.frag.CUT", "scene.frag.UNLIT"].map(lit),
-        glass: [Front, Back].map(|c| scene("scene.vert", "scene.frag", (2, 2), c, one, true)),
+        flat: surfaces("scene.frag", "scene.frag.CUT", "comp.frag"),
+        real: surfaces("scene.frag.REAL", "scene.frag.CUT_REAL", "comp.frag.REAL"),
         shadow: [shadow("shadow.frag", (0, 0)), shadow("shadow.frag.CUT", (1, 1))],
         pet: scene("pet.vert", "pet.frag", (1, 1), Back, one, false),
         pet_line: scene("pet.vert.LINE", "pet.frag.LINE", (0, 0), Front, one, false),
-        comp: post("comp.frag", 2, HDR),
         bright: post("bright.frag", 2, HDR),
         blur: post("blur.frag", 2, HDR),
         shot: post("fin.frag", 3, SHOT),
@@ -357,6 +428,9 @@ impl Renderer {
         let mut stats = Stats::default();
         let (tex, pet_tex, white) = load_textures(&dev, &samplers, &scene, &pet, &mut stats);
         let meshes = load_meshes(&dev, &scene, &pet);
+        let mut cmd = dev.commands();
+        let light = Baked { maps: [0; 3].map(|_| dev.volume(&mut cmd, [1; 3], &[0; 4])), data: vec![], lo: V4::default(), dim: V4::default() };
+        cmd.submit();
         Renderer {
             look: Look::default(),
             canvas: Canvas::new(&dev, 16, 16),
@@ -375,6 +449,7 @@ impl Renderer {
             pet_tex,
             samplers,
             meshes,
+            light,
             dev,
         }
     }
@@ -463,13 +538,13 @@ impl Renderer {
         let view = Mat::look_at(g.eye, g.target);
         let proj = this.proj();
         let vp = proj * view;
-        let so = v3(-11., 13., -5.5);
+        let so = this.look.from;
         let sf = so.normalize();
         let sr = v3(0., 1., 0.).cross(sf).normalize();
         let su = sf.cross(sr);
         // 影子范围跟着镜头走；按影子图的一格对齐，走路时影子边不抖
+        let q = 1. + (g.wide * 8. + 0.5).floor() / 8.;
         let sun_vp = {
-            let q = 1. + (g.wide * 8. + 0.5).floor() / 8.;
             let (a, b) = (34. * q / SHADOW as f32, 29. * q / SHADOW as f32);
             let r = (g.sun_at.dot(sr) / a + 0.5).floor() * a;
             let u = (g.sun_at.dot(su) / b + 0.5).floor() * b;
@@ -540,14 +615,45 @@ impl Renderer {
         // ── 场景 ──
         let soft_time = v4((t % 3600.) as f32, 0., 0., 0.);
         let vs = VFrame { view_proj: vp, shadow: half * sun_vp, misc: soft_time };
-        let ff = this.lighting(g, sf);
+        let why = if this.step > 0 { this.pipes.tools.as_ref() } else { None };
+        let surfaces = if this.look.real > 0. { &this.pipes.real } else { &this.pipes.flat };
+        // 倒影：看得见水面时，把镜头按水面翻到下面去，先画一张小的，画水面时来查。几处水面高低不同，只管离镜头对准的地方最近的一处
+        let f = Frustum::new(&vp);
+        let mut water: Option<(f32, f32)> = None; // 多远、多高
+        if this.look.real > 0. && why.is_none() {
+            for d in scene.draws.iter().filter(|d| scene.materials[d.mat].anim != 0 && d.index_count > 0 && visible(d, &f)) {
+                let far = ((d.center.x - g.target.x).hypot(d.center.z - g.target.z) - d.radius).max(0.);
+                if water.is_none_or(|(best, _)| far < best) {
+                    water = Some((far, scene.vertex(d, d.first_index as usize).pos[1]));
+                }
+            }
+        }
+        let water = water.map(|(_, y)| (y, mirrored(g, &proj, y)));
+        let mut ff = this.lighting(g, sf);
+        // 影子图横着、竖着各是哪个方向，每米占几成
+        (ff.sun_r, ff.sun_u) = (sr.v4(1. / (34. * q)), su.v4(1. / (29. * q)));
+        if let Some((y, mirror_vp)) = water {
+            (ff.water, ff.mirror) = (v4(y, 1., 0., 0.), half * mirror_vp);
+            let (to, depth) = (&canvas.mirror, &canvas.mirror_depth);
+            let color = Color { texture: to, load: Load::Clear(MIRROR_SKY), cycle: true };
+            let mut brush = Brush::new(this, cmd.draw(&[color], Some((depth, true))), g, &this.white.t);
+            brush.p.vert(0, &VFrame { view_proj: mirror_vp, ..vs });
+            brush.p.frag(0, &FFrame { misc: v4((canvas.h / 2) as f32, g.cut, 0., 0.), water: v4(y, 0., 0., 0.), ..ff });
+            brush.mesh(&mesh.instances);
+            let f = Frustum::new(&mirror_vp);
+            for d in mesh.order.iter().map(|&i| &scene.draws[i]) {
+                let m = &scene.materials[d.mat];
+                if visible(d, &f) && !m.transparent && m.anim == 0 && d.attach != Attach::Drops && d.flags & BLADES == 0 {
+                    brush.draw(d, &surfaces.scene[m.kind()][m.side], model(d.attach));
+                }
+            }
+            stats.draws += brush.draws;
+        }
         let pf = PetFrame { view_proj: vp, view, proj, misc: soft_time };
         let pet_obj = VObj { model: pet_at, uv: v4(0.007 / pet_size, 0., 0., 0.) }; // 第二组是描边的粗细
-        let f = Frustum::new(&vp);
-        let why = if this.step > 0 { this.pipes.tools.as_ref() } else { None };
         {
             let color = Color { texture: &canvas.rt, load: Load::Clear(sky()), cycle: true };
-            let mut brush = Brush { r: this, p: cmd.draw(&[color], Some((&canvas.depth, true))), t, cur: None, cur_tex: None, cur_mat: None, draws: 0 };
+            let mut brush = Brush::new(this, cmd.draw(&[color], Some((&canvas.depth, true))), g, &canvas.mirror);
             brush.p.vert(0, &vs);
             brush.p.frag(0, &ff);
             brush.mesh(&mesh.instances);
@@ -563,8 +669,7 @@ impl Renderer {
                     (true, _) => drops = Some(d),
                     (_, true) => panes.push(d),
                     _ => {
-                        let kind = if !m.lit { 2 } else { usize::from(m.cut || m.emissive.w > 0.) };
-                        brush.draw(d, &why.map_or(&this.pipes.scene, |w| &w.scene)[kind][m.side], model(d.attach));
+                        brush.draw(d, &why.map_or(&surfaces.scene, |w| &w.scene)[m.kind()][m.side], model(d.attach));
                     }
                 }
             }
@@ -587,13 +692,13 @@ impl Renderer {
             let bits = scene.bits.len() as u32;
             brush.mesh(&mesh.moving);
             if let Some(d) = drops.filter(|d| d.index_count > 0) {
-                brush.draw(&Draw { first_instance: bits, instance_count: DROPS, ..*d }, &this.pipes.scene[2][0], Mat::ONE);
+                brush.draw(&Draw { first_instance: bits, instance_count: DROPS, ..*d }, &surfaces.scene[2][0], Mat::ONE);
             }
             if why.is_none() {
+                brush.textures(&this.white);
                 let p = &mut brush.p;
-                p.pipeline(&this.pipes.scene[2][2]);
-                p.textures(&[(&this.white.t, &this.white.s), (&this.shadow_map, &this.samplers.shadow)]);
-                p.frag(1, &[v4(1., 1., 1., 1.), V4::default(), V4::default()]);
+                p.pipeline(&surfaces.scene[2][2]);
+                p.frag(1, &[v4(1., 1., 1., 1.), V4::default(), V4::default(), V4::default()]);
                 p.vert(1, &VObj { model: Mat::ONE, uv: plain });
                 p.indexed(mesh.quad.count, bits, mesh.quad.first, mesh.quad.offset, 0);
                 if g.mark.is_some() {
@@ -605,12 +710,12 @@ impl Renderer {
                 panes.sort_by(|a, b| (b.center - g.eye).length().total_cmp(&(a.center - g.eye).length()));
                 brush.mesh(&mesh.instances);
                 for d in panes {
-                    for p in &this.pipes.glass {
+                    for p in &surfaces.glass {
                         brush.draw(d, p, Mat::ONE);
                     }
                 }
             }
-            stats.draws = brush.draws;
+            stats.draws += brush.draws;
         }
 
         // 同样的东西再画一遍，不算光，只记每一点是什么。飘的小片、水珠、落点不记；玻璃也不记，查到的是它后面的东西
@@ -645,10 +750,18 @@ impl Renderer {
 
         // ── 后期 ──
         let c = canvas;
+        let ahead = (g.target - g.eye).normalize();
+        let right = ahead.cross(v3(0., 1., 0.)).normalize();
         let u = Post {
             size: v4(c.low_w as f32, c.low_h as f32, c.w as f32, c.h as f32),
             par: v4(g.wide, g.focus, c.unit, this.step as f32),
             sun: v4(0.30, 0.97, 0., 0.),
+            eye: ff.eye,
+            cam_r: right.v4(1. / proj.at(0, 0)),
+            cam_u: right.cross(ahead).v4(1. / proj.at(1, 1)),
+            cam_f: ahead.v4(soft_time.x),
+            sky: ff.sky,
+            knobs: ff.knobs,
         };
         let (nearest, linear) = (&this.samplers.nearest, &this.samplers.linear);
         let mut post = |pipe: &Pipeline, to: &Texture, from: &Texture, s: &Sampler, glow: Option<&Texture>, u: &Post| {
@@ -660,7 +773,7 @@ impl Renderer {
             p.frag(0, u);
             p.triangles(3);
         };
-        post(why.map_or(&this.pipes.comp, |w| &w.comp), &c.ao, &c.rt, nearest, None, &u);
+        post(why.map_or(&surfaces.comp, |w| &w.comp), &c.ao, &c.rt, nearest, None, &u);
         post(&this.pipes.bright, &c.half1, &c.ao, nearest, None, &u);
         for r in [1.2, 3.4] {
             post(&this.pipes.blur, &c.half2, &c.half1, linear, None, &Post { par: v4(r / c.half_w as f32, 0., 0., 0.), ..u });
@@ -679,7 +792,7 @@ impl Renderer {
         let t = g.time;
         let mut ff = FFrame::zeroed();
         (ff.sun_dir, ff.sun) = (sun.v4(0.), self.look.sun.light());
-        (ff.fill_dir, ff.fill) = (v3(-3., 5., 9.).normalize().v4(0.), self.look.fill.light());
+        (ff.fill_dir, ff.fill) = (v3(-3., 5., 9.).normalize().v4((t % 3600.) as f32), self.look.fill.light()); // w 是时间，水面的波纹用
         (ff.sky, ff.ground) = (self.look.sky.light(), self.look.ground.light());
         for (i, f) in self.lights.iter().take(5).enumerate() {
             let k = if f.flicker { (1. + (t * 13.).sin() * 0.12 + (t * 7.3).sin() * 0.1) as f32 } else { 1. };
@@ -687,6 +800,10 @@ impl Renderer {
             ff.fire[i] = (hex(f.color) * (f.power * k)).v4(0.);
         }
         ff.misc = v4(self.canvas.low_h as f32, g.cut, self.step as f32, 0.);
+        let l = &self.look;
+        ff.eye = g.eye.v4(l.real);
+        (ff.gi_lo, ff.gi_dim) = (self.light.lo, self.light.dim);
+        ff.knobs = v4(l.bounce, l.soft, l.shine, l.thru);
         ff
     }
     fn texture(&self, m: &Material) -> &Tex {
@@ -723,6 +840,9 @@ struct Brush<'a> {
     r: &'a Renderer,
     p: Pass<'a>,
     t: f64,
+    eye: V3,
+    /// 水面查的倒影；正在画倒影时不能查自己，给一张白的
+    mirror: &'a Texture,
     cur: Option<&'a Pipeline>,
     cur_tex: Option<*const Tex>,
     /// 哪种材质、受不受影子、是不是花草；会动的、换过网格的要重发，就是空的
@@ -730,6 +850,17 @@ struct Brush<'a> {
     draws: u32,
 }
 impl<'a> Brush<'a> {
+    fn new(r: &'a Renderer, p: Pass<'a>, g: &View, mirror: &'a Texture) -> Brush<'a> {
+        Brush { r, p, t: g.time, eye: g.eye, mirror, cur: None, cur_tex: None, cur_mat: None, draws: 0 }
+    }
+    /// scene.frag 要的七张，少绑一张都不行
+    fn textures(&mut self, x: &Tex) {
+        let (r, s) = (self.r, &self.r.samplers);
+        let [a, b, c] = &r.light.maps;
+        let all =
+            [(&x.t, &x.s), (&r.shadow_map, &s.shadow), (&r.shadow_map, &s.nearest), (a, &s.linear), (b, &s.linear), (c, &s.linear), (self.mirror, &s.linear)];
+        self.p.textures(&all);
+    }
     fn mesh(&mut self, instances: &Buffer) {
         self.p.mesh(&self.r.meshes.verts, instances, &self.r.meshes.indices);
         (self.cur, self.cur_mat) = (None, None);
@@ -742,20 +873,41 @@ impl<'a> Brush<'a> {
             (self.cur, self.cur_tex) = (Some(pipe), None);
         }
         if self.cur_tex != Some(x as *const _) {
-            self.p.textures(&[(&x.t, &x.s), (&self.r.shadow_map, &self.r.samplers.shadow)]);
+            self.textures(x);
             self.cur_tex = Some(x);
         }
         let key = (d.mat, d.flags & (RECEIVE | CARDS));
         if self.cur_mat != Some(key) || d.attach != Attach::Static {
             let on = |b: bool| if b { 1. } else { 0. };
             let flags = v4(on(d.flags & RECEIVE != 0), on(d.flags & CARDS != 0), on(m.side == 2), on(m.cut));
-            self.p.frag(1, &[m.color, m.emissive, flags]);
+            self.p.frag(1, &[m.color, m.emissive, flags, v4(on(m.anim != 0), 0., 0., 0.)]);
             self.p.vert(1, &VObj { model: at, uv: self.r.uv(m, self.t) });
             self.cur_mat = (d.attach == Attach::Static).then_some(key);
         }
-        self.p.indexed(d.index_count, d.instance_count, d.first_index, d.vertex_offset, d.first_instance);
+        let mut many = d.instance_count;
+        if d.flags & BLADES != 0 {
+            many = (many as f32 * (26. / (d.center - self.eye).length()).clamp(0.3, 1.)) as u32; // 远处的草少画一些，丛的顺序本来就是打乱的
+        }
+        self.p.indexed(d.index_count, many, d.first_index, d.vertex_offset, d.first_instance);
         self.draws += 1;
     }
+}
+
+/// 按 y 这么高的水面翻到下面去的镜头。近处那一刀切在水面上：水面以下的东西不进倒影
+fn mirrored(g: &View, proj: &Mat, y: f32) -> Mat {
+    let flip = |p: V3| v3(p.x, 2. * y - p.y, p.z);
+    let (eye, view) = (flip(g.eye), Mat::look_at(flip(g.eye), flip(g.target)));
+    let n = v3(view.at(0, 1), view.at(1, 1), view.at(2, 1));
+    let on = view.point(v3(eye.x, y + 0.01, eye.z));
+    let cut = n.v4(-n.dot(on)); // 镜头坐标里的水面，朝上的一边留着
+    let sign = |v: f32| if v == 0. { 0. } else { v.signum() };
+    let q = v4(sign(cut.x) / proj.at(0, 0), sign(cut.y) / proj.at(1, 1), -1., (1. + proj.at(2, 2)) / proj.at(2, 3));
+    let k = 1. / (cut.x * q.x + cut.y * q.y + cut.z * q.z + cut.w * q.w);
+    let mut p = *proj;
+    for (i, v) in [cut.x, cut.y, cut.z, cut.w].into_iter().enumerate() {
+        p.set(2, i, v * k);
+    }
+    p * view
 }
 
 /// 镜头看得见的范围，六个面
@@ -783,7 +935,7 @@ fn upload(dev: &Device, s: &Samplers, cmd: &mut Commands, img: &Picture, nearest
     } else {
         &s.clamp
     };
-    Tex { t: dev.image(cmd, img.w(), img.h(), img.px(), !nearest), s: sampler.clone(), w: img.w(), h: img.h(), kx: 1., ky: 1. }
+    Tex { t: dev.image(cmd, img.w(), img.h(), img.px(), !nearest), s: sampler.clone(), w: img.w(), h: img.h(), kx: 1., ky: 1., pic: None }
 }
 
 /// 几个线程一起解码，再传给显卡。回：场景的、角色的、一张纯白的

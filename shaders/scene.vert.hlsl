@@ -42,7 +42,8 @@ VOut main(VIn i) {
     float3 p = i.pos, n = i.nrm.xyz;
 #ifndef SHADOW
     if (i.col.a != 0) { // 草、花、叶子随风摆
-        float s = sin(T * 1.7 + p.x * .9 + p.z * .7) + .5 * sin(T * 3.1 + p.x * 2.3);
+        float2 q = p.xz + float2(i.m0.w, i.m2.w); // 摆很多处的，各处按自己的位置摆
+        float s = sin(T * 1.7 + q.x * .9 + q.y * .7) + .5 * sin(T * 3.1 + q.x * 2.3);
         p.x += s * i.col.a * .05;
         p.y += s * i.col.a * .012;
     }

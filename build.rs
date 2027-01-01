@@ -6,13 +6,13 @@ use std::{env, fs, thread};
 /// 文件名、哪一种、几组开关：每组编一份，名字是「文件名.开关_开关」
 const SHADERS: &[(&str, &str, &[&str])] = &[
     ("scene.vert", "vs", &["", "SHADOW", "WHO"]),
-    ("scene.frag", "ps", &["", "CUT", "UNLIT", "WHY", "CUT_WHY", "UNLIT_WHY"]),
+    ("scene.frag", "ps", &["", "CUT", "UNLIT", "REAL", "CUT_REAL", "WHY", "CUT_WHY", "UNLIT_WHY"]),
     ("shadow.frag", "ps", &["", "CUT"]),
     ("pick.frag", "ps", &["", "PET"]),
     ("pet.vert", "vs", &["", "LINE"]),
     ("pet.frag", "ps", &["", "LINE"]),
     ("post.vert", "vs", &[""]),
-    ("comp.frag", "ps", &["", "WHY"]),
+    ("comp.frag", "ps", &["", "REAL", "WHY"]),
     ("bright.frag", "ps", &[""]),
     ("blur.frag", "ps", &[""]),
     ("fin.frag", "ps", &["", "WHY"]),

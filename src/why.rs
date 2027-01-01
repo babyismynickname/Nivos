@@ -8,12 +8,6 @@ use nivos_core::parts::brief;
 use nivos_core::*;
 use std::collections::BTreeMap;
 
-fn unhalf(h: u16) -> f32 {
-    let (e, m) = (i32::from(h >> 10 & 31), f32::from(h & 1023));
-    let v = if e != 0 { (1. + m / 1024.) * 2f32.powi(e - 15) } else { m / 1024. * 2f32.powi(-14) };
-    if h >> 15 != 0 { -v } else { v }
-}
-
 /// 平均的颜色
 #[derive(Clone, Copy, Default)]
 struct Tone {
@@ -90,7 +84,7 @@ impl Renderer {
                 for (dy, dx) in (0..s).flat_map(|dy| (0..s).map(move |dx| (dy, dx))) {
                     for (i, q) in q.iter_mut().enumerate() {
                         let b = at(x * s + dx, y * s + dy, i) * 2;
-                        *q += unhalf(u16::from_le_bytes([p[b], p[b + 1]])) / (s * s) as f32;
+                        *q += from_half(u16::from_le_bytes([p[b], p[b + 1]])) / (s * s) as f32;
                     }
                 }
                 for q in &mut q[..3] {

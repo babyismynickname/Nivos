@@ -213,12 +213,13 @@ impl Renderer {
             return Err(format!("图太大，长宽最多 16384 个点：{path}"));
         }
         p.flip();
+        let p = std::sync::Arc::new(p); // 留着，种草和算反弹光要查颜色
         let (nearest, repeat) = (self.scene.textures[i].nearest, self.scene.textures[i].repeat);
         let mut cmd = self.dev.commands();
         let tiled = kx != 1. || ky != 1.; // 要平铺就得用能重复的取样器
         let t = self.upload(&mut cmd, &p, nearest && !tiled, repeat || tiled);
         cmd.submit();
-        self.tex[i] = crate::render::Tex { kx, ky, ..t };
+        self.tex[i] = crate::render::Tex { kx, ky, pic: Some(p.clone()), ..t };
         println!("tex {i} 换成 {path}（{}x{}），横铺 {} 遍，竖铺 {} 遍", p.w(), p.h(), Short(kx), Short(ky));
         Ok(())
     }

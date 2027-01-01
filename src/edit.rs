@@ -209,7 +209,7 @@ impl Renderer {
         out.join("；")
     }
 
-    fn remember(&mut self) {
+    pub(crate) fn remember(&mut self) {
         let s = &self.scene;
         self.before.get_or_insert_with(|| Before {
             indices: s.indices.clone(),

@@ -215,13 +215,29 @@ impl Mul for Mat {
 pub fn radians(degrees: f32) -> f32 {
     degrees * PI / 180.
 }
-fn linear(c: u32) -> f32 {
-    let c = (c & 255) as f32 / 255.;
+/// 屏幕上的颜色（0 到 255）→ 线性
+pub fn linear(c: u8) -> f32 {
+    let c = f32::from(c) / 255.;
     if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
 }
 /// 0xrrggbb → 线性颜色
 pub fn hex(h: u32) -> V3 {
-    v3(linear(h >> 16), linear(h >> 8), linear(h))
+    v3(linear((h >> 16) as u8), linear((h >> 8) as u8), linear(h as u8))
+}
+/// 存成半精度：顶点颜色、立体图用。太小的当 0，太大的到顶，尾数直接截断
+pub fn to_half(f: f32) -> u16 {
+    let x = f.to_bits();
+    let sign = (x >> 16 & 0x8000) as u16;
+    match (x >> 23 & 255) as i32 - 112 {
+        ..=0 => sign,
+        31.. => sign | 0x7bff,
+        e => sign | (e as u16) << 10 | (x >> 13 & 1023) as u16,
+    }
+}
+pub fn from_half(h: u16) -> f32 {
+    let (e, m) = (i32::from(h >> 10 & 31), f32::from(h & 1023));
+    let v = if e != 0 { (1. + m / 1024.) * 2f32.powi(e - 15) } else { m / 1024. * 2f32.powi(-14) };
+    if h >> 15 != 0 { -v } else { v }
 }
 /// 四舍五入成法线存的整数
 pub fn snorm(v: f32) -> i16 {

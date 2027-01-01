@@ -22,6 +22,8 @@ pub struct Input {
     pub quit: bool,
     /// 这一帧按下了左键，在窗口的哪里：都是 0 到 1
     pub click: Option<(f32, f32)>,
+    /// 按了 1、2、3：是 0、1、2
+    pub digit: Option<usize>,
     /// 左键现在按着，鼠标在哪
     pub down: Option<(f32, f32)>,
 }
@@ -105,6 +107,9 @@ impl Window {
                     SDL_EVENT_MOUSE_BUTTON_DOWN if i32::from(e.button.button) == SDL_BUTTON_LEFT => out.click = Some(share(e.button.x, e.button.y)),
                     SDL_EVENT_KEY_DOWN if !e.key.repeat => match e.key.key {
                         SDLK_ESCAPE => out.quit = true,
+                        SDLK_1 => out.digit = Some(0),
+                        SDLK_2 => out.digit = Some(1),
+                        SDLK_3 => out.digit = Some(2),
                         SDLK_F11 => {
                             let full = SDL_GetWindowFlags(self.ptr()) & SDL_WINDOW_FULLSCREEN != 0;
                             SDL_SetWindowFullscreen(self.ptr(), !full);

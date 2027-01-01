@@ -229,13 +229,26 @@ impl Device {
 
     #[allow(clippy::too_many_arguments)] // 只在这个文件里用
     fn texture(&self, w: u32, h: u32, format: Format, levels: u32, usage: SDL_GPUTextureUsageFlags, props: SDL_PropertiesID, what: &str) -> Texture {
+        self.texture_of(SDL_GPUTextureType::_2D, [w, h, 1], format, levels, usage, props, what)
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn texture_of(
+        &self,
+        kind: SDL_GPUTextureType,
+        [w, h, d]: [u32; 3],
+        format: Format,
+        levels: u32,
+        usage: SDL_GPUTextureUsageFlags,
+        props: SDL_PropertiesID,
+        what: &str,
+    ) -> Texture {
         let c = SDL_GPUTextureCreateInfo {
-            r#type: SDL_GPUTextureType::_2D,
+            r#type: kind,
             format,
             usage,
             width: w,
             height: h,
-            layer_count_or_depth: 1,
+            layer_count_or_depth: d,
             num_levels: levels,
             props,
             ..Default::default()
@@ -274,18 +287,28 @@ impl Device {
         let levels = if mips { 32 - w.min(h).leading_zeros() } else { 1 };
         let usage = if levels > 1 { SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET } else { SDL_GPU_TEXTUREUSAGE_SAMPLER };
         let t = self.texture(w, h, Format::R8G8B8A8_UNORM_SRGB, levels, usage, SDL_PropertiesID(0), "贴图");
-        let up = self.transfer(px.len(), true);
-        up.write(false, |to| to.copy_from_slice(px));
-        let from = SDL_GPUTextureTransferInfo { transfer_buffer: up.held.ptr, offset: 0, pixels_per_row: w, rows_per_layer: h };
-        let to = SDL_GPUTextureRegion { texture: t.ptr, w, h, d: 1, ..Default::default() };
-        assert!(px.len() >= w as usize * h as usize * 4);
-        // SAFETY: 缓冲够大（上面查过），两样都是这个显卡的
-        cmd.copy(|pass| unsafe { SDL_UploadToGPUTexture(pass, &from, &to, false) });
+        self.fill(cmd, &t, [w, h, 1], 4, px);
         if levels > 1 {
             // SAFETY: 贴图建的时候开了 COLOR_TARGET，不在哪一趟里面
             unsafe { SDL_GenerateMipmapsForGPUTexture(cmd.ptr, t.ptr) };
         }
         t
+    }
+    /// 立体的图，一个点四个半精度的数。先排 x，再排 y，最后排 z
+    pub fn volume(&self, cmd: &mut Commands, size: [u32; 3], data: &[u16]) -> Texture {
+        let t = self.texture_of(SDL_GPUTextureType::_3D, size, Format::R16G16B16A16_FLOAT, 1, SDL_GPU_TEXTUREUSAGE_SAMPLER, SDL_PropertiesID(0), "立体图");
+        self.fill(cmd, &t, size, 8, bytemuck::cast_slice(data));
+        t
+    }
+    /// 整张传过去，bytes：一个点几个字节
+    fn fill(&self, cmd: &mut Commands, t: &Texture, [w, h, d]: [u32; 3], bytes: usize, data: &[u8]) {
+        assert!(data.len() >= w as usize * h as usize * d as usize * bytes);
+        let up = self.transfer(data.len(), true);
+        up.write(false, |to| to.copy_from_slice(data));
+        let from = SDL_GPUTextureTransferInfo { transfer_buffer: up.held.ptr, offset: 0, pixels_per_row: w, rows_per_layer: h };
+        let to = SDL_GPUTextureRegion { texture: t.ptr, w, h, d, ..Default::default() };
+        // SAFETY: 缓冲够大（上面查过），两样都是这个显卡的
+        cmd.copy(|pass| unsafe { SDL_UploadToGPUTexture(pass, &from, &to, false) });
     }
     pub fn sampler(&self, s: SamplerSpec) -> Sampler {
         let filter = if s.smooth { SDL_GPUFilter::LINEAR } else { SDL_GPUFilter::NEAREST };

@@ -8,7 +8,7 @@ use bytemuck::{Pod, Zeroable};
 use std::collections::BTreeMap;
 use std::ops::Range;
 use std::path::Path;
-use std::sync::OnceLock;
+use std::sync::{LazyLock, OnceLock};
 
 /// 颜色是半精度，第 4 个是摆动量
 #[repr(C)]
@@ -47,6 +47,8 @@ pub enum Attach {
 pub const CAST: u32 = 1;
 pub const RECEIVE: u32 = 2;
 pub const CARDS: u32 = 4;
+/// 种出来的草：倒影里不画，远处少画
+pub const BLADES: u32 = 16;
 
 #[derive(Clone)]
 pub enum Pixels {
@@ -77,6 +79,12 @@ pub struct Material {
     pub emissive: V4,
     /// 缩放 xy 偏移 zw
     pub uv: V4,
+}
+impl Material {
+    /// 用哪种着色器：0 照常，1 镂空，2 不受光
+    pub fn kind(&self) -> usize {
+        if !self.lit { 2 } else { usize::from(self.cut || self.emissive.w > 0.) }
+    }
 }
 #[derive(Clone, Copy)]
 pub struct Draw {
@@ -339,7 +347,7 @@ impl Scene {
     /// 第一行是场景包的 CRC32，对不上就是旧的，不用。后面一行一条：第几块网格、从第几个三角形起、谁做的、一小段代码（可以没有），用制表符隔开
     fn read_origins(&mut self, text: &str) {
         let mut lines = text.lines();
-        if lines.next().and_then(|l| u32::from_str_radix(l.trim(), 16).ok()) != Some(crc32(&self.file)) {
+        if lines.next().and_then(|l| u32::from_str_radix(l.trim(), 16).ok()) != Some(crc32(0, &self.file)) {
             self.origins_why = "来源和场景包对不上，请重新导出".into();
             return;
         }
@@ -412,7 +420,10 @@ impl Scene {
     }
 }
 
-fn crc32(data: &[u8]) -> u32 {
-    let table: [u32; 256] = std::array::from_fn(|i| (0..8).fold(i as u32, |c, _| if c & 1 != 0 { 0xedb88320 ^ (c >> 1) } else { c >> 1 }));
-    !data.iter().fold(!0, |c, &b| table[((c ^ u32::from(b)) & 255) as usize] ^ (c >> 8))
+/// 接着 before 往下算，从头算就写 0
+pub fn crc32(before: u32, data: &[u8]) -> u32 {
+    static TABLE: LazyLock<[u32; 256]> =
+        LazyLock::new(|| std::array::from_fn(|i| (0..8).fold(i as u32, |c, _| if c & 1 != 0 { 0xedb88320 ^ (c >> 1) } else { c >> 1 })));
+    let table = &*TABLE;
+    !data.iter().fold(!before, |c, &b| table[((c ^ u32::from(b)) & 255) as usize] ^ (c >> 8))
 }

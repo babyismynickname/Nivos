@@ -13,6 +13,8 @@ pub struct Args {
     pub full: bool,
     /// --script 文件：不开窗口，照脚本跑一遍
     pub script: Option<String>,
+    /// --before 文件：开窗口玩之前先照脚本改好场景，试画面用；这时按 1、2、3 换光有多像真的
+    pub before: Option<String>,
     /// --out 文件夹：截图存到哪
     pub out: String,
     /// --keep：脚本里的 diff 都当 keep，用同一份脚本留底图
@@ -31,6 +33,7 @@ pub fn start(title: &str) -> (Args, Option<Window>) {
         match a.as_str() {
             "--fullscreen" => args.full = true,
             "--script" => args.script = all.next(),
+            "--before" => args.before = all.next(),
             "--out" => args.out = all.next().unwrap_or_default(),
             "--keep" => args.keep = true,
             "--gpu" => args.gpu = true,
@@ -67,6 +70,11 @@ pub fn run(app: &mut dyn App, r: &mut Renderer, win: Option<&Window>, args: &Arg
         return i32::from(bad != 0 || said > 0);
     }
     let Some(win) = win else { return 1 };
+    if let Some(script) = &args.before
+        && run_script(script, args, app, r) != 0
+    {
+        fail(&format!("开窗口之前的脚本有错：{script}"));
+    }
     let begin = Instant::now();
     let mut last = begin;
     let (mut next_aim, mut pressed) = (0., 0.); // 按住时，下次重新找路的时间；什么时候按下的
@@ -74,6 +82,9 @@ pub fn run(app: &mut dyn App, r: &mut Renderer, win: Option<&Window>, args: &Arg
         let input = win.input();
         if input.quit {
             break;
+        }
+        if let Some(k) = input.digit.filter(|_| args.before.is_some()) {
+            r.look.real = [0., 0.4, 1.][k];
         }
         let mut cmd = r.dev.commands();
         let screen = cmd.screen();

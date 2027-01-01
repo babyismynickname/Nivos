@@ -1,4 +1,5 @@
 //! 自检脚本：一行一条命令，# 开头是注释。有一条不对就返回 1，并打一行 FAIL。命令的写法在 说明.md 里
+use crate::bake::tell_real;
 use crate::pics::{self, Area};
 use crate::render::{Renderer, SHOT, To};
 use crate::run::Args;
@@ -628,6 +629,40 @@ impl Script<'_> {
                 self.r.swap_texture(i, file, n.first().copied().unwrap_or(1.), n.last().copied().unwrap_or(1.))?;
             }
             "look" => self.look(s)?,
+            "real" => {
+                let n = s.count(0, 5).filter(|n| n.iter().all(|&v| v >= 0.)).ok_or("real 后面写 0 到 1，再加影子多软、反弹光、反光、透光也行，1 是正常")?;
+                let l = &mut self.r.look;
+                for (to, v) in [&mut l.real, &mut l.soft, &mut l.bounce, &mut l.shine, &mut l.thru].into_iter().zip(n) {
+                    *to = v;
+                }
+                l.real = l.real.min(1.);
+                tell_real(l);
+            }
+            "sunfrom" => {
+                let n = s.count(3, 3).filter(|n| n[1] >= 3.).ok_or("sunfrom 后面写太阳在哪边：向东、向上、向南各几米，向上至少 3")?;
+                let from = v3(n[0], n[1], n[2]);
+                self.r.look.from = from * (18. / from.length());
+                println!("sunfrom {} {} {}", Short(n[0]), Short(n[1]), Short(n[2]));
+            }
+            "bake" => {
+                let n = s.count(4, 7).ok_or("bake 后面写 x0 x1 z0 z1，再加几米一个点、算到几米高、每个点看几个方向也行")?;
+                let or = |i: usize, usual: f32| n.get(i).copied().unwrap_or(usual);
+                self.r.bake(Rect { x0: n[0], x1: n[1], z0: n[2], z1: n[3] }, or(4, 0.4), or(5, 8.), or(6, 192.) as u32)?;
+            }
+            "savelight" | "loadlight" => {
+                let file = s.next().ok_or_else(|| format!("{c} 后面写哪个文件"))?;
+                if c == "savelight" {
+                    self.r.save_light(file)?
+                } else {
+                    self.r.load_light(file)?
+                }
+                println!("{c} {file}");
+            }
+            "grass" => {
+                let n = s.count(4, 6).ok_or("grass 后面写 x0 x1 z0 z1，再加每平米几丛、最高几米也行")?;
+                let or = |i: usize, usual: f32| n.get(i).copied().unwrap_or(usual);
+                self.r.grass(Rect { x0: n[0], x1: n[1], z0: n[2], z1: n[3] }, or(4, 24.), or(5, 0.28))?;
+            }
             "sheet" => {
                 let name = s.name();
                 if self.taken.contains(name) {

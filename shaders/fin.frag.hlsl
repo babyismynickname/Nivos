@@ -26,11 +26,18 @@ float4 main(float2 v : TEXCOORD0) : SV_Target {
 #ifdef WHY
     if (par.w >= 10) {
 #endif
+    [branch] if (eye.w > 0) { // 像真的光要留住亮处和暗处的层次：整体提亮，亮处慢慢收，不压黑
+        float3 x = c * lerp(1., 1.2, eye.w), y = x * (1 + x * .30) / (1 + x * .62);
+        y = lerp((float3)dot(y, float3(.3, .6, .1)), y, 1.06);
+        y *= 1. - .16 * smoothstep(.45, 1.05, length((v - .5) * float2(1.05, 1.1)));
+        c = max(y, 0);
+    } else {
     c = c * float3(.995, 1.01, 1.0);
     c = lerp((float3)dot(c, float3(.3, .6, .1)), c, .98);
     c = c / (1. + max(c - .75, 0.) * .55);
     c = pow(max(c, 0.), 1.12);
     c *= 1. - .34 * smoothstep(.45, 1.05, length((v - .5) * float2(1.05, 1.1)));
+    }
 #ifdef WHY
     }
 #endif
